@@ -16,7 +16,7 @@ struct PartnerShareView: View {
                             HStack(spacing: 8) {
                                 PennyEmblemBadge(size: 32, cornerRadius: 9)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text("Penny · Family CFO")
+                                    Text("Penny AI · Family CFO")
                                         .font(.system(size: 13, weight: .bold))
                                         .foregroundStyle(.white)
                                     Text("askpenny.bot")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build, test, screenshot, archive, and optionally upload Penny iOS to TestFlight.
+# Build, test, screenshot, archive, and optionally upload Penny AI iOS to TestFlight.
 #
 # Always invoke through the lease-aware Daytona Mac wrapper:
 #   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh verify
@@ -67,6 +67,86 @@ daytona sandbox exec "$SBX" -- env \
   fi
 
   xcodegen generate
+
+  # Fast-path: signed Release Archive + TestFlight upload (skip simulator screenshots)
+  if [[ "$PENNY_MODE" == "upload" ]]; then
+    mkdir -p "$HOME/.appstoreconnect/private_keys"
+    chmod 700 "$HOME/.appstoreconnect" "$HOME/.appstoreconnect/private_keys"
+    KEY_DST="$HOME/.appstoreconnect/private_keys/AuthKey_${PENNY_ASC_KEY_ID}.p8"
+    mv "/tmp/AuthKey_${PENNY_ASC_KEY_ID}.p8" "$KEY_DST"
+    chmod 600 "$KEY_DST"
+    trap "rm -f \"$KEY_DST\" /tmp/AuthKey_*.p8" EXIT
+    export API_PRIVATE_KEYS_DIR="$HOME/.appstoreconnect/private_keys"
+
+    echo "[penny-mac] Archiving Penny AI (Release, Cloud Signing, your Apple Team)..."
+    set +e
+    xcodebuild archive \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -configuration Release \
+      -destination "generic/platform=iOS" \
+      -archivePath "$WORK/Penny.xcarchive" \
+      -allowProvisioningUpdates \
+      -authenticationKeyPath "$KEY_DST" \
+      -authenticationKeyID "$PENNY_ASC_KEY_ID" \
+      -authenticationKeyIssuerID "$PENNY_ASC_ISSUER_ID" \
+      > /tmp/penny-archive.log 2>&1
+    ARCH_RC=$?
+    set -e
+    grep -E "error:|ARCHIVE SUCCEEDED|ARCHIVE FAILED|Signing" /tmp/penny-archive.log | tail -n 30 || true
+    if [[ "$ARCH_RC" -ne 0 ]]; then
+      echo "[penny-mac] ARCHIVE FAILED (exit $ARCH_RC). Tail:"
+      tail -n 80 /tmp/penny-archive.log
+      exit "$ARCH_RC"
+    fi
+
+    cat > "$WORK/ExportOptions-Export.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>destination</key><string>export</string>
+  <key>method</key><string>app-store-connect</string>
+  <key>signingStyle</key><string>automatic</string>
+  <key>teamID</key><string>YOUR_APPLE_TEAM_ID</string>
+  <key>uploadSymbols</key><true/>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+EOF
+
+    echo "[penny-mac] Exporting signed App Store IPA..."
+    set +e
+    xcodebuild -exportArchive \
+      -archivePath "$WORK/Penny.xcarchive" \
+      -exportPath "$WORK/export" \
+      -exportOptionsPlist "$WORK/ExportOptions-Export.plist" \
+      -allowProvisioningUpdates \
+      -authenticationKeyPath "$KEY_DST" \
+      -authenticationKeyID "$PENNY_ASC_KEY_ID" \
+      -authenticationKeyIssuerID "$PENNY_ASC_ISSUER_ID" \
+      > /tmp/penny-export.log 2>&1
+    EXP_RC=$?
+    set -e
+    grep -E "error:|EXPORT SUCCEEDED|EXPORT FAILED" /tmp/penny-export.log | tail -n 20 || true
+    if [[ "$EXP_RC" -ne 0 ]]; then
+      echo "[penny-mac] EXPORT FAILED (exit $EXP_RC). Tail:"
+      tail -n 80 /tmp/penny-export.log
+      exit "$EXP_RC"
+    fi
+
+    IPA_PATH="$(find "$WORK/export" -maxdepth 2 -name "*.ipa" | head -n 1)"
+    test -n "$IPA_PATH" || { echo "FAIL: No .ipa produced"; exit 1; }
+    ls -lh "$IPA_PATH"
+
+    echo "[penny-mac] Uploading signed IPA to App Store Connect (TestFlight)..."
+    xcrun altool --upload-app \
+      -f "$IPA_PATH" \
+      -t ios \
+      --apiKey "$PENNY_ASC_KEY_ID" \
+      --apiIssuer "$PENNY_ASC_ISSUER_ID"
+
+    echo "[penny-mac] TESTFLIGHT UPLOAD COMPLETE"
+    exit 0
+  fi
 
   SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "
 import json, sys
@@ -254,6 +334,8 @@ set -e
 if [[ "$MODE" == "e2e" ]]; then
   daytona sandbox cp "$SBX:/tmp/penny-e2e.mp4" "$OUT_VIDEO" -y 2>/dev/null || true
   ls -lh "$OUT_VIDEO" 2>/dev/null || true
+  exit "$REMOTE_RC"
+elif [[ "$MODE" == "upload" ]]; then
   exit "$REMOTE_RC"
 else
   if [[ "$REMOTE_RC" -ne 0 ]]; then exit "$REMOTE_RC"; fi

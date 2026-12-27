@@ -37,7 +37,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: bot.askpenny.penny
         PRODUCT_NAME: Penny
-        INFOPLIST_KEY_CFBundleDisplayName: Penny
+        INFOPLIST_KEY_CFBundleDisplayName: "Penny AI"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -50,15 +50,26 @@ targets:
     info:
       path: Penny/Info.plist
       properties:
-        CFBundleDisplayName: Penny
+        CFBundleDisplayName: Penny AI
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UIUserInterfaceStyle: Light
         UILaunchScreen:
           UIColorName: LaunchMint
+        UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~iphone":
+          - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSCalendarsFullAccessUsageDescription: "Penny reads your subscribed PlayMetrics, GameChanger, TeamSnap, and school calendars directly on your iPhone — zero email access required."
         NSMicrophoneUsageDescription: "Talk to Penny privately using on-device speech recognition."
         NSSpeechRecognitionUsageDescription: "Penny transcribes your voice locally on your iPhone so audio stays private."

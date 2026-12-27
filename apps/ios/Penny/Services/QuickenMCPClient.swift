@@ -207,7 +207,7 @@ final class QuickenMCPClient: NSObject, ASWebAuthenticationPresentationContextPr
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any] = [
-            "client_name": "Penny iOS",
+            "client_name": "Penny AI",
             "client_uri": "https://askpenny.bot",
             "redirect_uris": [Self.redirectURI],
             "grant_types": ["authorization_code", "refresh_token"],

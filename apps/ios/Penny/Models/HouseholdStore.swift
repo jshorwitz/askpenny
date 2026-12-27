@@ -912,15 +912,15 @@ final class HouseholdStore {
     var partnerSummaryText: String {
         let xfin = xfinityNegotiated ? "Xfinity lowered $85 → $55/mo (-$360/yr)" : "Xfinity ready to negotiate (-$30/mo)"
         let hulu = huluCanceled ? "Hulu canceled (-$228/yr)" : (huluBlocked ? "Hulu blocked on Amex ···4018" : "Hulu flagged ($18.99/mo)")
-        return "Penny Family Update (\(familyDisplayName)):\n• Utilities: \(utilityBillsSummary)\n• \(xfin)\n• \(hulu)\n• Projected cushion: $\(Int(projectedAugCushion).formatted())"
+        return "Penny AI Family Update (\(familyDisplayName)):\n• Utilities: \(utilityBillsSummary)\n• \(xfin)\n• \(hulu)\n• Projected cushion: $\(Int(projectedAugCushion).formatted())"
     }
 
     var partnerInviteText: String {
-        "Join me on Penny (\(familyDisplayName)) — AI runs our family budget, utility alerts, and kids' sports calendars without spreadsheets: https://askpenny.bot"
+        "Join me on Penny AI (\(familyDisplayName)) — AI runs our family budget, utility alerts, and kids' sports calendars without spreadsheets: https://askpenny.bot"
     }
 
     var viralFriendReferralText: String {
-        "Penny just saved our family $\(annualizedSavingsWin)/yr by negotiating bills & flagging unused subscriptions — zero spreadsheets, runs privately on iPhone: https://askpenny.bot"
+        "Penny AI just saved our family $\(annualizedSavingsWin)/yr by negotiating bills & flagging unused subscriptions — zero spreadsheets, runs privately on iPhone: https://askpenny.bot"
     }
 
     // MARK: - Helpers

@@ -4,7 +4,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { buildQuickenAuthorizeFlow } from '../../quicken-mcp/index.mjs';
+import {
+  buildQuickenAuthorizeFlow,
+  exchangeQuickenAuthorizationCode,
+  hydratePennyFromQuickenMcp,
+} from '../../quicken-mcp/index.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -13,6 +17,8 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.zip': 'application/zip',
 };
 
@@ -63,25 +69,64 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, authorizeUrl: pendingQuickenFlow.authorizeUrl }));
     } catch (err) {
-      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      const status = err?.code === 'PARTNER_APPROVAL_PENDING' ? 200 : 502;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          code: err?.code || 'OAUTH_START_FAILED',
+          fallbackUrl: '/simplifi.html#instant-csv',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
     }
     return;
   }
 
   if (method === 'GET' && url.pathname === '/oauth-return') {
-    res.writeHead(302, { Location: '/app.html?mcp=quicken' });
-    res.end();
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+    if (!code || !pendingQuickenFlow || (state && state !== pendingQuickenFlow.state)) {
+      res.writeHead(302, { Location: '/simplifi.html?oauth=invalid_state' });
+      res.end();
+      return;
+    }
+    try {
+      const tokens = await exchangeQuickenAuthorizationCode({
+        tokenEndpoint: pendingQuickenFlow.tokenEndpoint,
+        code,
+        redirectUri: pendingQuickenFlow.redirectUri,
+        clientId: pendingQuickenFlow.clientId,
+        codeVerifier: pendingQuickenFlow.codeVerifier,
+      });
+      const mcpSnapshot = await hydratePennyFromQuickenMcp({
+        accessToken: tokens.accessToken,
+        mcpUrl: pendingQuickenFlow.mcpUrl,
+      });
+      const existing = fs.existsSync(localStateFile) ? JSON.parse(fs.readFileSync(localStateFile, 'utf8') || '{}') : {};
+      existing.quickenMcp = mcpSnapshot;
+      fs.writeFileSync(localStateFile, JSON.stringify(existing, null, 2), { mode: 0o600 });
+      pendingQuickenFlow = null;
+      res.writeHead(302, { Location: '/app.html?tab=penny&imported=quicken_mcp' });
+      res.end();
+    } catch {
+      pendingQuickenFlow = null;
+      res.writeHead(302, { Location: '/simplifi.html?oauth=exchange_error' });
+      res.end();
+    }
     return;
   }
 
   if (method === 'GET') {
-    const rel =
-      url.pathname === '/' || url.pathname === '/blueprint'
-        ? 'index.html'
-        : url.pathname === '/app'
-          ? 'app.html'
-          : url.pathname.replace(/^\/+/, '');
+    const cleanMap = {
+      '/': 'index.html',
+      '/blueprint': 'index.html',
+      '/app': 'app.html',
+      '/simplifi': 'simplifi.html',
+      '/simplifi/': 'simplifi.html',
+      '/welcome': 'welcome.html',
+    };
+    const rel = cleanMap[url.pathname] || url.pathname.replace(/^\/+/, '');
     const target = path.resolve(webRoot, rel);
     if (!target.startsWith(webRoot + path.sep) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });

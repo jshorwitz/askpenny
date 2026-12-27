@@ -27,9 +27,9 @@ export async function discoverQuickenOAuthMetadata(mcpUrl = DEFAULT_QUICKEN_MCP_
   const metaRes = await fetchImpl(`${authServerOrigin}/.well-known/oauth-authorization-server`);
   if (!metaRes.ok) {
     return {
-      authorizationEndpoint: `${authServerOrigin}/authorize`,
-      tokenEndpoint: `${authServerOrigin}/token`,
-      registrationEndpoint: `${authServerOrigin}/register`,
+      authorizationEndpoint: 'https://simplifi.quicken.com/mcp-authorize',
+      tokenEndpoint: 'https://services.quicken.com/oauth/token',
+      registrationEndpoint: 'https://services.quicken.com/oauth/register',
     };
   }
   const meta = await metaRes.json();
@@ -40,7 +40,12 @@ export async function discoverQuickenOAuthMetadata(mcpUrl = DEFAULT_QUICKEN_MCP_
   };
 }
 
-export async function registerDynamicPublicClient(registrationEndpoint, redirectUri, clientName = 'Penny Local Family CFO', fetchImpl = fetch) {
+export async function registerDynamicPublicClient(
+  registrationEndpoint,
+  redirectUri,
+  clientName = 'Penny Family CFO',
+  fetchImpl = fetch
+) {
   const res = await fetchImpl(registrationEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -53,7 +58,20 @@ export async function registerDynamicPublicClient(registrationEndpoint, redirect
     }),
   });
   if (!res.ok) {
-    throw new Error(`Quicken MCP Dynamic Client Registration failed (HTTP ${res.status})`);
+    let detail = '';
+    try {
+      const errJson = await res.json();
+      detail = errJson.error_description || errJson.error || '';
+    } catch {}
+    const err = new Error(
+      detail
+        ? `Quicken MCP Dynamic Client Registration: ${detail}`
+        : `Quicken MCP Dynamic Client Registration failed (HTTP ${res.status})`
+    );
+    if (/approved client/i.test(detail) || res.status === 400 || res.status === 403) {
+      err.code = 'PARTNER_APPROVAL_PENDING';
+    }
+    throw err;
   }
   const json = await res.json();
   if (!json.client_id) {
@@ -62,9 +80,17 @@ export async function registerDynamicPublicClient(registrationEndpoint, redirect
   return String(json.client_id);
 }
 
-export async function buildQuickenAuthorizeFlow({ redirectUri, mcpUrl = DEFAULT_QUICKEN_MCP_URL, fetchImpl = fetch }) {
+export async function buildQuickenAuthorizeFlow({
+  redirectUri,
+  clientId: explicitClientId = process.env.QUICKEN_OAUTH_CLIENT_ID || '',
+  clientName = process.env.QUICKEN_OAUTH_CLIENT_NAME || 'Penny Family CFO',
+  mcpUrl = DEFAULT_QUICKEN_MCP_URL,
+  fetchImpl = fetch,
+}) {
   const meta = await discoverQuickenOAuthMetadata(mcpUrl, fetchImpl);
-  const clientId = await registerDynamicPublicClient(meta.registrationEndpoint, redirectUri, 'Penny Local Family CFO', fetchImpl);
+  const clientId = explicitClientId
+    ? String(explicitClientId).trim()
+    : await registerDynamicPublicClient(meta.registrationEndpoint, redirectUri, clientName, fetchImpl);
   const { verifier, challenge } = generatePkcePair();
   const state = crypto.randomBytes(24).toString('base64url');
 
@@ -80,10 +106,75 @@ export async function buildQuickenAuthorizeFlow({ redirectUri, mcpUrl = DEFAULT_
     authorizeUrl: authUrl.toString(),
     clientId,
     codeVerifier: verifier,
+    redirectUri,
     state,
     tokenEndpoint: meta.tokenEndpoint,
     mcpUrl,
   };
+}
+
+export async function exchangeQuickenAuthorizationCode({
+  tokenEndpoint = 'https://services.quicken.com/oauth/token',
+  code,
+  redirectUri,
+  clientId,
+  codeVerifier,
+  fetchImpl = fetch,
+}) {
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: String(code),
+    redirect_uri: String(redirectUri),
+    client_id: String(clientId),
+    code_verifier: String(codeVerifier),
+  });
+  const res = await fetchImpl(tokenEndpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: form.toString(),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Quicken OAuth token exchange failed (HTTP ${res.status}): ${body.slice(0, 180)}`);
+  }
+  const tokens = await res.json();
+  if (!tokens.access_token) {
+    throw new Error('Quicken OAuth token response missing access_token');
+  }
+  return {
+    accessToken: String(tokens.access_token),
+    refreshToken: tokens.refresh_token ? String(tokens.refresh_token) : null,
+    expiresIn: Number(tokens.expires_in || 3600),
+    tokenType: String(tokens.token_type || 'Bearer'),
+  };
+}
+
+export async function refreshQuickenAccessToken({
+  tokenEndpoint = 'https://services.quicken.com/oauth/token',
+  refreshToken,
+  clientId,
+  fetchImpl = fetch,
+}) {
+  const form = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: String(refreshToken),
+    client_id: String(clientId),
+  });
+  const res = await fetchImpl(tokenEndpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: form.toString(),
+  });
+  if (!res.ok) {
+    throw new Error(`Quicken OAuth token refresh failed (HTTP ${res.status})`);
+  }
+  return res.json();
 }
 
 function parseStreamableMcpResponse(text, contentType = '') {
@@ -102,7 +193,7 @@ function parseStreamableMcpResponse(text, contentType = '') {
   return JSON.parse(text);
 }
 
-export async function callQuickenMcpTool({ accessToken, toolName, args = {}, mcpUrl = DEFAULT_QUICKEN_MCP_URL, fetchImpl = fetch }) {
+async function openQuickenMcpSession({ accessToken, mcpUrl = DEFAULT_QUICKEN_MCP_URL, fetchImpl = fetch }) {
   const headers = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
@@ -135,12 +226,37 @@ export async function callQuickenMcpTool({ accessToken, toolName, args = {}, mcp
     body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
   }).catch(() => {});
 
+  return sessionHeaders;
+}
+
+export async function listQuickenMcpTools({ accessToken, mcpUrl = DEFAULT_QUICKEN_MCP_URL, fetchImpl = fetch }) {
+  const sessionHeaders = await openQuickenMcpSession({ accessToken, mcpUrl, fetchImpl });
+  const res = await fetchImpl(mcpUrl, {
+    method: 'POST',
+    headers: sessionHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+  });
+  if (!res.ok) {
+    throw new Error(`Quicken MCP tools/list failed (HTTP ${res.status})`);
+  }
+  const parsed = parseStreamableMcpResponse(await res.text(), res.headers.get('content-type') || '');
+  return Array.isArray(parsed?.result?.tools) ? parsed.result.tools : [];
+}
+
+export async function callQuickenMcpTool({
+  accessToken,
+  toolName,
+  args = {},
+  mcpUrl = DEFAULT_QUICKEN_MCP_URL,
+  fetchImpl = fetch,
+}) {
+  const sessionHeaders = await openQuickenMcpSession({ accessToken, mcpUrl, fetchImpl });
   const toolRes = await fetchImpl(mcpUrl, {
     method: 'POST',
     headers: sessionHeaders,
     body: JSON.stringify({
       jsonrpc: '2.0',
-      id: 2,
+      id: 3,
       method: 'tools/call',
       params: { name: toolName, arguments: args },
     }),
@@ -150,4 +266,38 @@ export async function callQuickenMcpTool({ accessToken, toolName, args = {}, mcp
   }
   const rawText = await toolRes.text();
   return parseStreamableMcpResponse(rawText, toolRes.headers.get('content-type') || '');
+}
+
+export async function hydratePennyFromQuickenMcp({
+  accessToken,
+  mcpUrl = DEFAULT_QUICKEN_MCP_URL,
+  fetchImpl = fetch,
+}) {
+  const tools = await listQuickenMcpTools({ accessToken, mcpUrl, fetchImpl });
+  const toolNames = tools.map((t) => String(t.name || ''));
+  const findTool = (rx) => toolNames.find((n) => rx.test(n));
+
+  const accountsTool = findTool(/account|balance/i);
+  const transactionsTool = findTool(/transaction|spending/i);
+  const recurringTool = findTool(/recurring|bill|subscription/i);
+
+  const payloads = {};
+  for (const [key, tName] of [
+    ['accounts', accountsTool],
+    ['transactions', transactionsTool],
+    ['recurring', recurringTool],
+  ]) {
+    if (!tName) continue;
+    try {
+      const resp = await callQuickenMcpTool({ accessToken, toolName: tName, args: {}, mcpUrl, fetchImpl });
+      payloads[key] = resp?.result ?? null;
+    } catch {}
+  }
+
+  return {
+    source: 'quicken_mcp_oauth',
+    importedAt: new Date().toISOString(),
+    discoveredTools: toolNames,
+    payloads,
+  };
 }

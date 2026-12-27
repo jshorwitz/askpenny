@@ -149,6 +149,7 @@ struct BillsView: View {
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(allHandled ? PennyPalette.spruceTint : PennyPalette.amberBg))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(allHandled ? PennyPalette.spruceBorder : PennyPalette.amberBorder, lineWidth: 1))
                 }
+                .accessibilityIdentifier("bills-savings-banner")
 
                 // Schedule List
                 HStack {

@@ -1,0 +1,13 @@
+{
+  "name": "@askpenny/cli",
+  "version": "0.1.0",
+  "description": "Local 127.0.0.1 launcher for Penny (askpenny.bot) with direct Quicken Simplifi OAuth 2.1 MCP support.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "askpenny": "./bin/askpenny.mjs"
+  },
+  "dependencies": {
+    "@askpenny/quicken-mcp": "0.1.0"
+  }
+}

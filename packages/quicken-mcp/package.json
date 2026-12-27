@@ -1,0 +1,14 @@
+{
+  "name": "@askpenny/quicken-mcp",
+  "version": "0.1.0",
+  "description": "Zero-dependency OAuth 2.1 + Dynamic Client Registration (RFC 7591) + PKCE S256 + Streamable HTTP client for Quicken Simplifi MCP (https://mcp.quicken.com/api/mcp).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

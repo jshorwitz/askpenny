@@ -1,0 +1,28 @@
+{
+  "name": "askpenny",
+  "version": "0.1.0",
+  "description": "Penny for iPhone & Local Mac CLI: Private on-device Family CFO powered by 1-click Financial MCPs (Quicken Simplifi, Monarch, YNAB, Copilot), Hex Local Voice, and Apple Silicon.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "askpenny": "./packages/cli/bin/askpenny.mjs"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "start": "node ./packages/cli/bin/askpenny.mjs --no-open"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "penny",
+    "askpenny",
+    "quicken-mcp",
+    "personal-finance",
+    "family-budget",
+    "local-first",
+    "mcp"
+  ]
+}

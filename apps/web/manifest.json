@@ -1,0 +1,9 @@
+{
+  "name": "Penny for iPhone - Private Family CFO",
+  "short_name": "Penny",
+  "description": "100% on-device family budget, 1-click Quicken Simplifi MCP connector, subscription card lock, and Hex voice assistant.",
+  "start_url": "./app.html",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#196b52"
+}

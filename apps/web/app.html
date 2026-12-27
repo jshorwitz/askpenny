@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Penny" />
+    <link rel="manifest" href="./manifest.json" />
+    <title>Penny for iPhone - Private On-Device Family CFO</title>
+    <link rel="stylesheet" href="./penny.css" />
+  </head>
+  <body class="penny-mobile-body">
+    <div class="mobile-top-utility">
+      <a href="./">&larr; askpenny.bot</a>
+      <div style="display:flex; gap:5px; align-items:center;">
+        <button type="button" class="mobile-util-btn" id="btn-open-connect">MCPs</button>
+        <label class="mobile-util-btn" style="cursor:pointer;">
+          + CSV/.ics
+          <input type="file" id="data-file-input" accept=".csv,.ics" multiple hidden />
+        </label>
+        <button type="button" class="mobile-util-btn" id="btn-export-vault">Lock</button>
+        <label class="mobile-util-btn" style="cursor:pointer;">
+          Unlock
+          <input type="file" id="vault-file-input" accept=".pennyvault,.json" hidden />
+        </label>
+      </div>
+    </div>
+
+    <div class="mobile-app-stage" id="penny-ios-app">
+      <div class="ios-statusbar">
+        <span id="ios-clock">9:41</span>
+        <span class="dynamic-island" aria-hidden="true"></span>
+        <span class="ios-status-icons" id="runtime-mode-pill">On-Device</span>
+      </div>
+
+      <main class="mobile-app-main" id="ios-screen-root" aria-live="polite"></main>
+
+      <!-- Native iOS Bottom Sheet: Screen 4 (Cancel & Card Lock) & Encrypted Vault Passphrase -->
+      <div class="ios-sheet-backdrop" id="ios-sheet-backdrop" hidden>
+        <section class="ios-sheet-panel" id="ios-sheet-content" role="dialog" aria-modal="true" aria-label="Detail sheet"></section>
+      </div>
+
+      <!-- Floating 5-Tab Penny iOS Dock (Home | Budget | [Penny] | Bills | Family) -->
+      <nav class="ios-tab-dock" id="ios-bottom-dock" aria-label="Penny navigation">
+        <button type="button" class="ios-dock-btn" data-tab="home" aria-selected="true">
+          <svg class="ios-dock-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Home</span>
+        </button>
+        <button type="button" class="ios-dock-btn" data-tab="budget" aria-selected="false">
+          <svg class="ios-dock-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>
+          <span>Budget</span>
+        </button>
+        <button type="button" class="ios-dock-center" data-tab="penny" aria-label="Talk and update Penny">
+          <svg width="23" height="23" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="M22.3 85.46a45 45 0 1 1 27.7 9.54l0-10a35 35 0 1 0-21.55-7.42z m9.5 3.04l0-48a21.7 21.7 0 1 1 21.7 21.7l-0.5 0a5.2 5.2 0 0 1 0-10.4l0.5 0a11.3 11.3 0 1 0-11.3-11.3l0 48a5.2 5.2 0 0 1-10.4 0z"/></svg>
+          <span>Penny</span>
+        </button>
+        <button type="button" class="ios-dock-btn" data-tab="bills" aria-selected="false">
+          <svg class="ios-dock-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1z"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/></svg>
+          <span>Bills</span>
+        </button>
+        <button type="button" class="ios-dock-btn" data-tab="family" aria-selected="false">
+          <svg class="ios-dock-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+          <span>Family</span>
+        </button>
+      </nav>
+    </div>
+
+    <script type="module" src="./app-mobile.js"></script>
+  </body>
+</html>

@@ -45,11 +45,20 @@ struct RecurringBill: Identifiable {
     var statusNote: String?
 }
 
+enum PennyChatCardKind: Equatable {
+    case paceChart
+    case spendingDonut
+    case burnBars
+    case billsAction
+    case schedule
+}
+
 struct PennyExchange: Identifiable {
     let id = UUID()
     let userText: String
     let replyTitle: String
     let replyDetail: String
+    var cardKind: PennyChatCardKind = .paceChart
 }
 
 @Observable
@@ -618,24 +627,36 @@ final class HouseholdStore {
             customExchanges.append(PennyExchange(
                 userText: text,
                 replyTitle: "Groceries cap → $\(Int(val))/mo",
-                replyDetail: "Updated locally on iPhone. Cushion stays safely above target."
+                replyDetail: "Updated locally on iPhone. Cushion stays safely above target.",
+                cardKind: .spendingDonut
             ))
-        } else if lower.contains("dining") {
-            let digits = text.filter { $0.isNumber }
-            let val = Double(digits) ?? 600
-            if let idx = categories.firstIndex(where: { $0.id == "dining" || $0.name.lowercased().contains("dining") }) {
-                categories[idx].cap = val
+        } else if lower.contains("dining") || lower.contains("mix") || lower.contains("where") || lower.contains("categor") {
+            if lower.contains("dining") {
+                let digits = text.filter { $0.isNumber }
+                if let val = Double(digits), val > 0,
+                   let idx = categories.firstIndex(where: { $0.id == "dining" || $0.name.lowercased().contains("dining") }) {
+                    categories[idx].cap = val
+                }
             }
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "Dining Out cap → $\(Int(val))/mo",
-                replyDetail: "Updated monthly budget limit."
+                replyTitle: "Live Spending Mix",
+                replyDetail: "Tap any category in Budget to tune monthly caps.",
+                cardKind: .spendingDonut
             ))
-        } else if lower.contains("electric") || lower.contains("gas") || lower.contains("utilit") || lower.contains("pge") {
+        } else if lower.contains("burn") || lower.contains("cash in") || lower.contains("net") {
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "Electricity & Gas Bills",
-                replyDetail: utilityBillsSummary
+                replyTitle: "Cash In vs. Monthly Burn",
+                replyDetail: "Net positive across the last 4 months.",
+                cardKind: .burnBars
+            ))
+        } else if lower.contains("electric") || lower.contains("gas") || lower.contains("utilit") || lower.contains("pge") || lower.contains("xfinity") || lower.contains("hulu") || lower.contains("call") {
+            customExchanges.append(PennyExchange(
+                userText: text,
+                replyTitle: "Bills & Renewals",
+                replyDetail: utilityBillsSummary,
+                cardKind: .billsAction
             ))
         } else if lower.contains("soccer") || lower.contains("schedule") || lower.contains("sports") {
             let next = calendarEvents.first
@@ -643,19 +664,15 @@ final class HouseholdStore {
             customExchanges.append(PennyExchange(
                 userText: text,
                 replyTitle: "Next synced family event",
-                replyDetail: detail
-            ))
-        } else if lower.contains("xfinity") || lower.contains("call") {
-            customExchanges.append(PennyExchange(
-                userText: text,
-                replyTitle: "Ready to negotiate",
-                replyDetail: "Tap any bill in Bills to review guardrails before Penny dials."
+                replyDetail: detail,
+                cardKind: .schedule
             ))
         } else if let cfg = HouseholdVaultClient.savedConfig(), vaultConnected {
             let placeholder = PennyExchange(
                 userText: text,
                 replyTitle: "Checking Household Vault…",
-                replyDetail: "Querying your private encrypted statements."
+                replyDetail: "Querying your private encrypted statements.",
+                cardKind: .paceChart
             )
             customExchanges.append(placeholder)
             let exchangeId = placeholder.id
@@ -666,15 +683,17 @@ final class HouseholdStore {
                     customExchanges[idx] = PennyExchange(
                         userText: text,
                         replyTitle: "Penny · Household Vault",
-                        replyDetail: liveReply
+                        replyDetail: liveReply,
+                        cardKind: .paceChart
                     )
                 }
             }
         } else {
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "Saved privately on iPhone",
-                replyDetail: "Logged to \(familyDisplayName) with zero cloud telemetry."
+                replyTitle: "December Budget Pace",
+                replyDetail: "Logged to \(familyDisplayName) with zero cloud telemetry.",
+                cardKind: .paceChart
             ))
         }
     }

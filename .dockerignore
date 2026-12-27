@@ -1,0 +1,4 @@
+.git
+.DS_Store
+apps/ios
+apps/web/downloads/*.zip

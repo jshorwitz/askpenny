@@ -62,8 +62,8 @@ struct AskPennyView: View {
                     // Spoken bubble
                     HStack {
                         Spacer(minLength: 44)
-                        Text("“Call Xfinity to lower our bill, block Hulu, and sync kids' sports schedules.”")
-                            .font(.system(size: 14))
+                        Text("“How’s December looking, and can you lower internet?”")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
@@ -72,6 +72,9 @@ struct AskPennyView: View {
                                     .fill(PennyPalette.spruce)
                             )
                     }
+
+                    // In-Chat Card 1: Live December Pace Graph inside Chat
+                    inChatCardView(for: .paceChart)
 
                     // Action Receipt Card
                     PennyCard(padding: 14) {
@@ -200,26 +203,32 @@ struct AskPennyView: View {
                     .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(PennyPalette.amberBg))
                     .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(PennyPalette.amberBorder, lineWidth: 1))
 
-                    // Custom exchanges
+                    // Custom exchanges with embedded rich UI cards inside the chat
                     ForEach(store.customExchanges) { ex in
                         HStack {
                             Spacer(minLength: 48)
                             Text(ex.userText)
-                                .font(.system(size: 14))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
-                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PennyPalette.spruce))
+                                .background(
+                                    UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 4, topTrailingRadius: 18)
+                                        .fill(PennyPalette.spruce)
+                                )
                         }
-                        PennyCard(padding: 13) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(ex.replyTitle)
-                                    .font(.system(size: 14, weight: .bold))
-                                Text(ex.replyDetail)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(PennyPalette.inkSecondary)
+                        VStack(alignment: .leading, spacing: 8) {
+                            PennyCard(padding: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(ex.replyTitle)
+                                        .font(.system(size: 14, weight: .bold))
+                                    Text(ex.replyDetail)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(PennyPalette.inkSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            inChatCardView(for: ex.cardKind)
                         }
                         .id(ex.id)
                     }
@@ -227,10 +236,10 @@ struct AskPennyView: View {
                     // Quick voice prompt pills
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            quickPill("Electricity & gas bills")
+                            quickPill("Show spending mix")
+                            quickPill("Show monthly burn")
                             quickPill("Bump groceries to $1,650")
                             quickPill("Kids' soccer schedule")
-                            quickPill("Raise dining to $600")
                         }
                     }
 
@@ -309,6 +318,138 @@ struct AskPennyView: View {
                 .padding(.vertical, 7)
                 .background(Capsule().fill(.white))
                 .overlay(Capsule().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+        }
+    }
+
+    @ViewBuilder
+    private func inChatCardView(for kind: PennyChatCardKind) -> some View {
+        switch kind {
+        case .paceChart:
+            let spent = Int(store.totalBudgetSpent)
+            let cap = Int(store.totalBudgetCap)
+            let under = max(0, Int(Double(cap) * 0.81) - spent)
+            PennyCard(padding: 14, tintBorder: true) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("• DECEMBER PACE")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(PennyPalette.spruce)
+                        Spacer()
+                        Text("$\(under) under")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(PennyPalette.spruce)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(PennyPalette.spruceTint))
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("$\(spent.formatted())")
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundStyle(PennyPalette.ink)
+                        Text("of $\(cap.formatted()) budget")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(PennyPalette.inkMuted)
+                    }
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        let h = geo.size.height
+                        ZStack {
+                            Path { p in
+                                p.move(to: CGPoint(x: 2, y: h - 6))
+                                p.addLine(to: CGPoint(x: w - 4, y: 8))
+                            }
+                            .stroke(Color.gray.opacity(0.32), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+
+                            Path { p in
+                                p.move(to: CGPoint(x: 2, y: h - 6))
+                                p.addCurve(
+                                    to: CGPoint(x: w * 0.78, y: store.xfinityNegotiated ? h * 0.36 : h * 0.44),
+                                    control1: CGPoint(x: w * 0.30, y: h * 0.76),
+                                    control2: CGPoint(x: w * 0.56, y: h * 0.52)
+                                )
+                            }
+                            .stroke(PennyPalette.spruce, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                        }
+                    }
+                    .frame(height: 58)
+                }
+            }
+        case .spendingDonut:
+            PennyCard(padding: 14, tintBorder: true) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("• SPENDING MIX")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(PennyPalette.spruce)
+                    ForEach(store.categories.prefix(4)) { cat in
+                        HStack {
+                            Circle().fill(cat.color).frame(width: 8, height: 8)
+                            Text(cat.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer()
+                            Text("$\(Int(cat.spent)) / $\(Int(cat.cap))")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+        case .burnBars:
+            PennyCard(padding: 14, tintBorder: true) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("• CASH IN VS. BURN")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(PennyPalette.spruce)
+                        Spacer()
+                        Text("+$1,840 net")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(PennyPalette.spruce)
+                    }
+                    HStack(alignment: .bottom, spacing: 22) {
+                        ForEach([("Sep", 52.0, 40.0), ("Oct", 56.0, 45.0), ("Nov", 54.0, 38.0), ("Dec", 60.0, 34.0)], id: \.0) { mo, hIn, hOut in
+                            VStack(spacing: 5) {
+                                HStack(alignment: .bottom, spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 3).fill(PennyPalette.spruce).frame(width: 11, height: hIn)
+                                    RoundedRectangle(cornerRadius: 3).fill(mo == "Dec" ? PennyPalette.copper : Color.gray.opacity(0.25)).frame(width: 11, height: hOut)
+                                }
+                                Text(mo).font(.system(size: 10, weight: .semibold)).foregroundStyle(PennyPalette.inkMuted)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        case .billsAction:
+            PennyCard(padding: 14, tintBorder: true) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hulu (No Ads) · $18.99/mo")
+                            .font(.system(size: 13, weight: .bold))
+                        Text(store.huluBlocked ? "Renewal blocked on Amex" : "Tap switch to block renewal")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(PennyPalette.inkSecondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Bindable(store).huluBlocked)
+                        .labelsHidden()
+                        .tint(PennyPalette.spruce)
+                }
+            }
+        case .schedule:
+            PennyCard(padding: 14, tintBorder: true) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("• KIDS SPORTS & FAMILY")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(PennyPalette.spruce)
+                    ForEach(store.calendarEvents.prefix(2)) { ev in
+                        HStack {
+                            Text(ev.title).font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            Text(ev.location).font(.system(size: 11.5)).foregroundStyle(PennyPalette.inkSecondary)
+                        }
+                    }
+                }
+            }
         }
     }
 

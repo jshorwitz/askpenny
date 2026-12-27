@@ -23,7 +23,6 @@ enum PennyPalette {
     static let amberAccent = Color(red: 0.706, green: 0.325, blue: 0.035)   // #B45309
 
     static let coralRed = Color(red: 0.863, green: 0.149, blue: 0.149)      // #DC2626
-    static let copper = Color(red: 0.831, green: 0.400, blue: 0.196)        // #D46632
     static let skyBlue = Color(red: 0.055, green: 0.647, blue: 0.914)       // #0EA5E9
     static let cobalt = Color(red: 0.145, green: 0.388, blue: 0.922)        // #2563EB
 
@@ -42,7 +41,7 @@ enum PennyPalette {
     }
 }
 
-/// Bespoke woven coin-orbit "P" mark - exact analytical geometry (zero sparkles).
+/// Bespoke Synter-style woven coin-orbit "P" mark — exact analytical geometry (zero sparkles).
 struct PennyBrandMark: Shape {
     func path(in rect: CGRect) -> Path {
         let s = min(rect.width, rect.height) / 100.0

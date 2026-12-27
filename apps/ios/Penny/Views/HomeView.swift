@@ -7,6 +7,8 @@ struct HomeView: View {
 
     @State private var scrubbedDay: Int? = nil
     @State private var hapticTick = 0
+    @State private var showAlertsSheet = false
+    @State private var showPartnerShareSheet = false
 
     // December cumulative daily spend samples (days 1..26)
     private let dailySpend: [Double] = [
@@ -49,6 +51,16 @@ struct HomeView: View {
             .padding(.bottom, 118)
         }
         .sensoryFeedback(.selection, trigger: hapticTick)
+        .sheet(isPresented: $showAlertsSheet) {
+            AlertsCenterView(showHuluSheet: $showHuluSheet, callTarget: $callTarget)
+                .presentationDetents([.large])
+                .presentationCornerRadius(32)
+        }
+        .sheet(isPresented: $showPartnerShareSheet) {
+            PartnerShareView()
+                .presentationDetents([.large])
+                .presentationCornerRadius(32)
+        }
     }
 
     private var headerBar: some View {
@@ -81,26 +93,42 @@ struct HomeView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    ForEach(Array(store.partnerInitials.enumerated()), id: \.offset) { idx, initial in
-                        avatar(initial, color: idx == 0 ? PennyPalette.spruce : PennyPalette.cobalt)
+                Button {
+                    showPartnerShareSheet = true
+                } label: {
+                    HStack(spacing: 3) {
+                        ForEach(Array(store.partnerInitials.enumerated()), id: \.offset) { idx, initial in
+                            avatar(initial, color: idx == 0 ? PennyPalette.spruce : PennyPalette.cobalt)
+                        }
                     }
+                    .padding(3)
+                    .background(Capsule().fill(Color.white.opacity(0.9)))
+                    .overlay(Capsule().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
                 }
-                .padding(3)
-                .background(Capsule().fill(Color.white.opacity(0.9)))
-                .overlay(Capsule().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+                .accessibilityIdentifier("home-partner-share")
 
                 Button {
-                    let nextBill = store.nextUpcomingUtilityBill
-                    store.showToast("\(nextBill.merchant) ($\(Int(nextBill.amount.rounded()))) due \(nextBill.dueLabel)")
+                    showAlertsSheet = true
                 } label: {
-                    Image(systemName: "bell")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(PennyPalette.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.9)))
-                        .overlay(Circle().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: store.activeAlerts.isEmpty ? "bell" : "bell.badge")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(PennyPalette.ink)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.white.opacity(0.9)))
+                            .overlay(Circle().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+
+                        if !store.activeAlerts.isEmpty {
+                            Text("\(store.activeAlerts.count)")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 16, minHeight: 16)
+                                .background(Circle().fill(PennyPalette.coralRed))
+                                .offset(x: 3, y: -3)
+                        }
+                    }
                 }
+                .accessibilityIdentifier("home-alerts-bell")
             }
         }
     }

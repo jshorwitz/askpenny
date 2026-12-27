@@ -5,17 +5,19 @@ set -euo pipefail
 #
 # Always invoke through the lease-aware Daytona Mac wrapper:
 #   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh verify
-#   ASC_KEY_ID=<keyid> ASC_ISSUER_ID=<uuid> agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh upload
+#   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh e2e
+#   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh upload
 
 MODE="${1:-verify}"
-SBX="${PENNY_MAC_SANDBOX:?Must run via: agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- $0 [verify|upload]}"
+SBX="${PENNY_MAC_SANDBOX:?Must run via: agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- $0 [verify|e2e|upload]}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
 ASC_KEY_FILE="${ASC_KEY_FILE:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8}"
 
 OUT_SHOTS="${PENNY_SIM_SHOTS_DIR:-$ROOT_DIR/.sim-shots}"
-mkdir -p "$OUT_SHOTS"
+OUT_VIDEO="${PENNY_E2E_VIDEO_PATH:-$OUT_SHOTS/penny_e2e_walkthrough.mp4}"
+mkdir -p "$OUT_SHOTS" "$(dirname "$OUT_VIDEO")"
 
 if [[ "$MODE" == "upload" ]]; then
   if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" ]]; then
@@ -30,8 +32,8 @@ fi
 
 echo "[penny-mac] Exclusively leased Daytona M4 Mac: $SBX"
 
-TMP_TAR="$(mktemp /tmp/penny-ios-XXXXXX.tgz)"
-TMP_SHOTS_TAR="$(mktemp /tmp/penny-shots-XXXXXX.tgz)"
+TMP_TAR="$(mktemp /tmp/penny-ios-XXXXXX)"
+TMP_SHOTS_TAR="$(mktemp /tmp/penny-shots-XXXXXX)"
 trap 'rm -f "$TMP_TAR" "$TMP_SHOTS_TAR"' EXIT
 
 tar -czf "$TMP_TAR" -C "$ROOT_DIR" .
@@ -41,6 +43,7 @@ if [[ "$MODE" == "upload" ]]; then
   daytona sandbox cp "$ASC_KEY_FILE" "$SBX:/tmp/AuthKey_${ASC_KEY_ID}.p8" -y
 fi
 
+set +e
 daytona sandbox exec "$SBX" -- env \
   PENNY_MODE="$MODE" \
   PENNY_ASC_KEY_ID="$ASC_KEY_ID" \
@@ -80,12 +83,17 @@ pick = pref[-1] if pref else cands[-1]
 print(pick[2])
 ")"
   echo "[penny-mac] Using Simulator: $SIM_UDID"
+  xcrun simctl shutdown all 2>/dev/null || true
+  xcrun simctl boot "$SIM_UDID"
+  xcrun simctl bootstatus "$SIM_UDID" -b
+  xcrun simctl status_bar "$SIM_UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 2>/dev/null || true
 
   # 1. Build & Run Unit Tests (ad-hoc simulator signing so iOS 26.5 test host launches cleanly)
   set +e
   xcodebuild test \
     -project Penny.xcodeproj \
     -scheme Penny \
+    -only-testing:PennyTests \
     -destination "id=$SIM_UDID" \
     -derivedDataPath "$WORK/DerivedData" \
     CODE_SIGN_IDENTITY="-" \
@@ -96,9 +104,66 @@ print(pick[2])
   set -e
   grep -E "error:|TEST SUCCEEDED|TEST FAILED|Executed [0-9]+ test|Test Case .* (passed|failed)" /tmp/penny-test.log | sort -u | head -n 50 || true
   if [[ "$TEST_RC" -ne 0 ]]; then
-    echo "[penny-mac] TEST FAILED (exit $TEST_RC). Tail of log:"
+    echo "[penny-mac] UNIT TEST FAILED (exit $TEST_RC). Tail of log:"
     tail -n 60 /tmp/penny-test.log
     exit "$TEST_RC"
+  fi
+
+  if [[ "$PENNY_MODE" == "e2e" ]]; then
+    echo "[penny-mac] Pre-building PennyUITests runner before starting screen recording..."
+
+    # Pre-build UI test runner before starting screen recording so the MP4 captures pure product interaction
+    set +e
+    xcodebuild build-for-testing \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -only-testing:PennyUITests \
+      -destination "id=$SIM_UDID" \
+      -derivedDataPath "$WORK/DerivedData" \
+      CODE_SIGN_IDENTITY="-" \
+      CODE_SIGNING_REQUIRED=NO \
+      DEVELOPMENT_TEAM="" \
+      > /tmp/penny-e2e-build.log 2>&1
+    BUILD_RC=$?
+    set -e
+    if [[ "$BUILD_RC" -ne 0 ]]; then
+      echo "[penny-mac] E2E BUILD FAILED (exit $BUILD_RC):"
+      grep -E "error:" /tmp/penny-e2e-build.log | head -n 40 || true
+      tail -n 60 /tmp/penny-e2e-build.log
+      exit "$BUILD_RC"
+    fi
+
+    rm -f /tmp/penny-e2e.mp4
+    xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 --force /tmp/penny-e2e.mp4 > /tmp/penny-rec.log 2>&1 &
+    REC_PID=$!
+    sleep 1.5
+
+    set +e
+    xcodebuild test-without-building \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -only-testing:PennyUITests \
+      -destination "id=$SIM_UDID" \
+      -derivedDataPath "$WORK/DerivedData" \
+      CODE_SIGN_IDENTITY="-" \
+      CODE_SIGNING_REQUIRED=NO \
+      DEVELOPMENT_TEAM="" \
+      > /tmp/penny-e2e-run.log 2>&1
+    E2E_RC=$?
+    set -e
+
+    kill -INT "$REC_PID" 2>/dev/null || true
+    wait "$REC_PID" 2>/dev/null || true
+    xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+
+    grep -E "error:|TEST SUCCEEDED|TEST FAILED|Executed [0-9]+ test|Test Case .* (passed|failed)|Assertion Failure" /tmp/penny-e2e-run.log | head -n 60 || true
+    ls -lh /tmp/penny-e2e.mp4 || true
+    if [[ "$E2E_RC" -ne 0 ]]; then
+      echo "[penny-mac] E2E UI TEST FAILED (exit $E2E_RC). Tail of log:"
+      tail -n 80 /tmp/penny-e2e-run.log
+      exit "$E2E_RC"
+    fi
+    exit 0
   fi
 
   APP_PATH="$(find "$WORK/DerivedData/Build/Products/Debug-iphonesimulator" -maxdepth 2 -name "Penny.app" | head -n 1)"
@@ -183,6 +248,16 @@ print(pick[2])
   fi
 '
 
-daytona sandbox cp "$SBX:/tmp/penny-shots.tgz" "$TMP_SHOTS_TAR" -y
-tar -xzf "$TMP_SHOTS_TAR" -C "$OUT_SHOTS"
-ls -lh "$OUT_SHOTS"
+REMOTE_RC=$?
+set -e
+
+if [[ "$MODE" == "e2e" ]]; then
+  daytona sandbox cp "$SBX:/tmp/penny-e2e.mp4" "$OUT_VIDEO" -y 2>/dev/null || true
+  ls -lh "$OUT_VIDEO" 2>/dev/null || true
+  exit "$REMOTE_RC"
+else
+  if [[ "$REMOTE_RC" -ne 0 ]]; then exit "$REMOTE_RC"; fi
+  daytona sandbox cp "$SBX:/tmp/penny-shots.tgz" "$TMP_SHOTS_TAR" -y
+  tar -xzf "$TMP_SHOTS_TAR" -C "$OUT_SHOTS"
+  ls -lh "$OUT_SHOTS"
+fi

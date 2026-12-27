@@ -3,6 +3,7 @@ import SwiftUI
 struct WelcomeView: View {
     @Environment(HouseholdStore.self) private var store
     @State private var showOtherApps = false
+    @State private var showBuildBudget = false
 
     var body: some View {
         ZStack {
@@ -78,23 +79,23 @@ struct WelcomeView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    HStack(spacing: 16) {
-                        Button("Other finance apps") {
-                            showOtherApps = true
+                    HStack(spacing: 12) {
+                        Button("Build a Budget") {
+                            showBuildBudget = true
                         }
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(PennyPalette.ink)
+                        .foregroundStyle(PennyPalette.spruce)
+                        .accessibilityIdentifier("welcome-build-budget")
 
                         Text("·")
                             .foregroundStyle(PennyPalette.inkMuted)
 
-                        Button("Explore with Demo") {
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                                store.hasCompletedOnboarding = true
-                            }
+                        Button("Other Apps & Vault") {
+                            showOtherApps = true
                         }
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(PennyPalette.spruce)
+                        .foregroundStyle(PennyPalette.ink)
+                        .accessibilityIdentifier("welcome-other-apps")
                     }
                     .padding(.top, 2)
 
@@ -116,6 +117,11 @@ struct WelcomeView: View {
         }
         .sheet(isPresented: $showOtherApps) {
             OtherFinanceAppsSheet()
+                .presentationDetents([.large])
+                .presentationCornerRadius(30)
+        }
+        .sheet(isPresented: $showBuildBudget) {
+            BuildBudgetSheetView()
                 .presentationDetents([.large])
                 .presentationCornerRadius(30)
         }

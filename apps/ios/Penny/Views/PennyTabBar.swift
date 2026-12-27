@@ -87,6 +87,7 @@ struct PennyTabBar: View {
                     )
                 }
                 .offset(y: -8)
+                .accessibilityIdentifier("tab-penny")
             }
         }
         .padding(.horizontal, 18)
@@ -115,5 +116,6 @@ struct PennyTabBar: View {
                 Capsule().fill(isActive ? PennyPalette.spruceTint : .clear)
             )
         }
+        .accessibilityIdentifier("tab-\(tab.rawValue)")
     }
 }

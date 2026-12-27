@@ -45,20 +45,50 @@ struct RecurringBill: Identifiable {
     var statusNote: String?
 }
 
-enum PennyChatCardKind: Equatable {
-    case paceChart
-    case spendingDonut
-    case burnBars
-    case billsAction
-    case schedule
-}
-
 struct PennyExchange: Identifiable {
     let id = UUID()
     let userText: String
     let replyTitle: String
     let replyDetail: String
-    var cardKind: PennyChatCardKind = .paceChart
+}
+
+struct HouseholdAlert: Identifiable {
+    enum Severity {
+        case urgent, attention, win
+
+        var fg: Color {
+            switch self {
+            case .urgent: PennyPalette.coralRed
+            case .attention: PennyPalette.amberAccent
+            case .win: PennyPalette.spruce
+            }
+        }
+
+        var bg: Color {
+            switch self {
+            case .urgent: Color(red: 0.996, green: 0.949, blue: 0.949)
+            case .attention: PennyPalette.amberBg
+            case .win: PennyPalette.spruceTint
+            }
+        }
+    }
+
+    enum Kind {
+        case overBudget(categoryId: String)
+        case utilityDue
+        case subscriptionLeak
+        case negotiateSavings
+        case returnDeadline
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let badge: String
+    let symbol: String
+    let actionLabel: String
+    let severity: Severity
+    let kind: Kind
 }
 
 @Observable
@@ -105,10 +135,15 @@ final class HouseholdStore {
 
     var baseCheckingCushion: Double = 38450.0
     var cushionTarget: Double = 40000.0
+    var monthlySpendingGoal: Double = 8500.0
+    var mondayPulseEnabled = true
+    var overBudgetAlertsEnabled = true
+    var dismissedAlertIDs: Set<String> = []
     var xfinityNegotiated = false
     var huluBlocked = true
     var huluCanceled = false
     var reiReminderSet = false
+    var utilityReminderSet = false
     var toastMessage: String?
 
     var transactions: [HouseholdTransaction] = [
@@ -266,6 +301,192 @@ final class HouseholdStore {
         let utils = bills.filter { $0.utilityCategory == "electricity" || $0.utilityCategory == "gas" || $0.utilityCategory == "water" }
         if utils.isEmpty { return "No electricity or gas statements synced yet." }
         return utils.map { "\($0.merchant): $\(String(format: "%.2f", $0.amount)) (\($0.statusNote ?? $0.dueLabel))" }.joined(separator: " · ")
+    }
+
+    var annualizedSavingsWin: Int {
+        var total = 0
+        if xfinityNegotiated { total += 360 }
+        if huluCanceled || huluBlocked { total += 228 }
+        return max(588, total)
+    }
+
+    /// Live proactive household alerts computed from budget caps, utility bills, unused subs, and return windows.
+    var activeAlerts: [HouseholdAlert] {
+        var list: [HouseholdAlert] = []
+        if overBudgetAlertsEnabled {
+            for cat in categories where cat.spent > cat.cap {
+                let over = Int((cat.spent - cat.cap).rounded())
+                let aid = "over-\(cat.id)"
+                if !dismissedAlertIDs.contains(aid) {
+                    list.append(HouseholdAlert(
+                        id: aid,
+                        title: "\(cat.name) is $\(over) over",
+                        detail: "Spent $\(Int(cat.spent).formatted()) of $\(Int(cat.cap).formatted()) limit this month.",
+                        badge: "OVER CAP",
+                        symbol: "exclamationmark.triangle.fill",
+                        actionLabel: "Raise +$100",
+                        severity: .urgent,
+                        kind: .overBudget(categoryId: cat.id)
+                    ))
+                }
+            }
+        }
+        let nextUtil = nextUpcomingUtilityBill
+        if !utilityReminderSet && !dismissedAlertIDs.contains("util-due") {
+            list.append(HouseholdAlert(
+                id: "util-due",
+                title: "\(nextUtil.merchant) due \(nextUtil.dueLabel)",
+                detail: "$\(String(format: "%.2f", nextUtil.amount)) · \(nextUtil.statusNote ?? nextUtil.accountLabel)",
+                badge: "UTILITY",
+                symbol: "bolt.fill",
+                actionLabel: "Remind Me",
+                severity: .attention,
+                kind: .utilityDue
+            ))
+        }
+        if !huluCanceled && !dismissedAlertIDs.contains("sub-hulu") {
+            list.append(HouseholdAlert(
+                id: "sub-hulu",
+                title: "Hulu unused 48 days ($18.99/mo)",
+                detail: "Safe to cancel on Amex ···4018. Saves $228/yr.",
+                badge: "LEAK",
+                symbol: "creditcard.trianglebadge.exclamationmark",
+                actionLabel: "Cancel with Penny",
+                severity: .attention,
+                kind: .subscriptionLeak
+            ))
+        }
+        if !xfinityNegotiated && !dismissedAlertIDs.contains("win-xfinity") {
+            list.append(HouseholdAlert(
+                id: "win-xfinity",
+                title: "Save $30/mo on Xfinity Fiber",
+                detail: "Penny can call Retention to lower $85 → $55/mo ($360/yr).",
+                badge: "SAVE $360",
+                symbol: "phone.arrow.up.right",
+                actionLabel: "Negotiate Rate",
+                severity: .win,
+                kind: .negotiateSavings
+            ))
+        }
+        if !reiReminderSet && !dismissedAlertIDs.contains("ret-rei") {
+            list.append(HouseholdAlert(
+                id: "ret-rei",
+                title: "REI Cleats ($68) return closes Thu",
+                detail: "Set a morning alert so you don't miss the return window.",
+                badge: "DEADLINE",
+                symbol: "clock.badge.exclamationmark",
+                actionLabel: "Set Alert",
+                severity: .attention,
+                kind: .returnDeadline
+            ))
+        }
+        return list
+    }
+
+    func dismissAlert(_ id: String) {
+        dismissedAlertIDs.insert(id)
+    }
+
+    func dismissAllAlerts() {
+        for a in activeAlerts { dismissedAlertIDs.insert(a.id) }
+        showToast("Alerts cleared")
+    }
+
+    func setMondayPulseEnabled(_ enabled: Bool) {
+        mondayPulseEnabled = enabled
+        let center = UNUserNotificationCenter.current()
+        if !enabled {
+            center.removePendingNotificationRequests(withIdentifiers: ["penny-monday-pulse"])
+            showToast("Monday Money Pulse paused")
+            return
+        }
+        Task {
+            let ok = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            if ok {
+                var dc = DateComponents()
+                dc.weekday = 2 // Monday
+                dc.hour = 8
+                dc.minute = 0
+                let content = UNMutableNotificationContent()
+                content.title = "Monday Money Pulse · \(familyDisplayName)"
+                content.body = "You're $470 under pace this month. Tap to review bills & savings wins."
+                content.sound = .default
+                let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
+                let req = UNNotificationRequest(identifier: "penny-monday-pulse", content: content, trigger: trigger)
+                try? await center.add(req)
+            }
+        }
+        showToast("Monday 8 AM Money Pulse active")
+    }
+
+    func scheduleUtilityReminder() {
+        utilityReminderSet = true
+        let nextUtil = nextUpcomingUtilityBill
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ok = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            if ok {
+                let content = UNMutableNotificationContent()
+                content.title = "\(nextUtil.merchant) Due Soon"
+                content.body = "$\(String(format: "%.2f", nextUtil.amount)) due \(nextUtil.dueLabel)."
+                content.sound = .default
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60 * 60 * 6, repeats: false)
+                let req = UNNotificationRequest(identifier: "penny-utility-due", content: content, trigger: trigger)
+                try? await center.add(req)
+            }
+        }
+        showToast("Reminder set for \(nextUtil.merchant)")
+    }
+
+    func applyCustomBudgetSetup(
+        householdName: String,
+        monthlyGoal: Double,
+        cushionGoal: Double,
+        partnerName: String,
+        mondayPulseEnabled: Bool,
+        alertsEnabled: Bool
+    ) {
+        let cleanName = householdName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanName.isEmpty {
+            familyDisplayName = cleanName
+        }
+        let cleanPartner = partnerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPartner.isEmpty {
+            partnerFirstName = cleanPartner
+            if let ch = cleanPartner.first {
+                partnerInitials = [partnerInitials.first ?? "A", String(ch).uppercased()]
+            }
+        }
+        monthlySpendingGoal = monthlyGoal
+        cushionTarget = cushionGoal
+        overBudgetAlertsEnabled = alertsEnabled
+        setMondayPulseEnabled(mondayPulseEnabled)
+        hasCompletedOnboarding = true
+        showToast("\(familyDisplayName) budget ready · $\(Int(monthlyGoal).formatted())/mo")
+    }
+
+    func addCustomBill(name: String, amount: Double, dueLabel: String, utilityCategory: String?, enableAlert: Bool) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, amount > 0 else { return }
+        let isUtil = utilityCategory != nil
+        let logo: BrandLogoView.Kind = isUtil ? .utility(utilityCategory!) : Self.inferLogoKind(merchant: clean, utilityCategory: nil)
+        let bill = RecurringBill(
+            id: "custom-\(UUID().uuidString.prefix(8))",
+            merchant: clean,
+            accountLabel: enableAlert ? "Alert ON" : "Auto-pay",
+            dueLabel: dueLabel.isEmpty ? "Monthly" : dueLabel,
+            amount: amount,
+            originalAmount: nil,
+            logo: logo,
+            isAmex: false,
+            isUtility: isUtil,
+            utilityCategory: utilityCategory,
+            isPaid: false,
+            isFlagged: false,
+            statusNote: enableAlert ? "Due alert ON" : nil
+        )
+        bills.insert(bill, at: 0)
+        showToast("Added \(clean) ($\(String(format: "%.2f", amount)))")
     }
 
     // MARK: - Actions & Live Connectors
@@ -627,36 +848,24 @@ final class HouseholdStore {
             customExchanges.append(PennyExchange(
                 userText: text,
                 replyTitle: "Groceries cap → $\(Int(val))/mo",
-                replyDetail: "Updated locally on iPhone. Cushion stays safely above target.",
-                cardKind: .spendingDonut
+                replyDetail: "Updated locally on iPhone. Cushion stays safely above target."
             ))
-        } else if lower.contains("dining") || lower.contains("mix") || lower.contains("where") || lower.contains("categor") {
-            if lower.contains("dining") {
-                let digits = text.filter { $0.isNumber }
-                if let val = Double(digits), val > 0,
-                   let idx = categories.firstIndex(where: { $0.id == "dining" || $0.name.lowercased().contains("dining") }) {
-                    categories[idx].cap = val
-                }
+        } else if lower.contains("dining") {
+            let digits = text.filter { $0.isNumber }
+            let val = Double(digits) ?? 600
+            if let idx = categories.firstIndex(where: { $0.id == "dining" || $0.name.lowercased().contains("dining") }) {
+                categories[idx].cap = val
             }
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "Live Spending Mix",
-                replyDetail: "Tap any category in Budget to tune monthly caps.",
-                cardKind: .spendingDonut
+                replyTitle: "Dining Out cap → $\(Int(val))/mo",
+                replyDetail: "Updated monthly budget limit."
             ))
-        } else if lower.contains("burn") || lower.contains("cash in") || lower.contains("net") {
+        } else if lower.contains("electric") || lower.contains("gas") || lower.contains("utilit") || lower.contains("pge") {
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "Cash In vs. Monthly Burn",
-                replyDetail: "Net positive across the last 4 months.",
-                cardKind: .burnBars
-            ))
-        } else if lower.contains("electric") || lower.contains("gas") || lower.contains("utilit") || lower.contains("pge") || lower.contains("xfinity") || lower.contains("hulu") || lower.contains("call") {
-            customExchanges.append(PennyExchange(
-                userText: text,
-                replyTitle: "Bills & Renewals",
-                replyDetail: utilityBillsSummary,
-                cardKind: .billsAction
+                replyTitle: "Electricity & Gas Bills",
+                replyDetail: utilityBillsSummary
             ))
         } else if lower.contains("soccer") || lower.contains("schedule") || lower.contains("sports") {
             let next = calendarEvents.first
@@ -664,15 +873,19 @@ final class HouseholdStore {
             customExchanges.append(PennyExchange(
                 userText: text,
                 replyTitle: "Next synced family event",
-                replyDetail: detail,
-                cardKind: .schedule
+                replyDetail: detail
+            ))
+        } else if lower.contains("xfinity") || lower.contains("call") {
+            customExchanges.append(PennyExchange(
+                userText: text,
+                replyTitle: "Ready to negotiate",
+                replyDetail: "Tap any bill in Bills to review guardrails before Penny dials."
             ))
         } else if let cfg = HouseholdVaultClient.savedConfig(), vaultConnected {
             let placeholder = PennyExchange(
                 userText: text,
                 replyTitle: "Checking Household Vault…",
-                replyDetail: "Querying your private encrypted statements.",
-                cardKind: .paceChart
+                replyDetail: "Querying your private encrypted statements."
             )
             customExchanges.append(placeholder)
             let exchangeId = placeholder.id
@@ -683,17 +896,15 @@ final class HouseholdStore {
                     customExchanges[idx] = PennyExchange(
                         userText: text,
                         replyTitle: "Penny · Household Vault",
-                        replyDetail: liveReply,
-                        cardKind: .paceChart
+                        replyDetail: liveReply
                     )
                 }
             }
         } else {
             customExchanges.append(PennyExchange(
                 userText: text,
-                replyTitle: "December Budget Pace",
-                replyDetail: "Logged to \(familyDisplayName) with zero cloud telemetry.",
-                cardKind: .paceChart
+                replyTitle: "Saved privately on iPhone",
+                replyDetail: "Logged to \(familyDisplayName) with zero cloud telemetry."
             ))
         }
     }
@@ -702,6 +913,14 @@ final class HouseholdStore {
         let xfin = xfinityNegotiated ? "Xfinity lowered $85 → $55/mo (-$360/yr)" : "Xfinity ready to negotiate (-$30/mo)"
         let hulu = huluCanceled ? "Hulu canceled (-$228/yr)" : (huluBlocked ? "Hulu blocked on Amex ···4018" : "Hulu flagged ($18.99/mo)")
         return "Penny Family Update (\(familyDisplayName)):\n• Utilities: \(utilityBillsSummary)\n• \(xfin)\n• \(hulu)\n• Projected cushion: $\(Int(projectedAugCushion).formatted())"
+    }
+
+    var partnerInviteText: String {
+        "Join me on Penny (\(familyDisplayName)) — AI runs our family budget, utility alerts, and kids' sports calendars without spreadsheets: https://askpenny.bot"
+    }
+
+    var viralFriendReferralText: String {
+        "Penny just saved our family $\(annualizedSavingsWin)/yr by negotiating bills & flagging unused subscriptions — zero spreadsheets, runs privately on iPhone: https://askpenny.bot"
     }
 
     // MARK: - Helpers

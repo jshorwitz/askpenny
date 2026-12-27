@@ -9,7 +9,7 @@ options:
 
 settings:
   base:
-    DEVELOPMENT_TEAM: "SLJ5Z7A54W"
+    DEVELOPMENT_TEAM: ""
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -78,3 +78,28 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: bot.askpenny.penny.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  PennyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PennyUITests
+    dependencies:
+      - target: Penny
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: bot.askpenny.penny.uitests
+        TEST_TARGET_NAME: Penny
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Penny:
+    build:
+      targets:
+        Penny: all
+        PennyTests: [test]
+        PennyUITests: [test]
+    test:
+      targets:
+        - PennyTests
+        - PennyUITests

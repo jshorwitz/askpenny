@@ -4,6 +4,8 @@ struct BillsView: View {
     @Environment(HouseholdStore.self) private var store
     @Binding var showHuluSheet: Bool
     @Binding var callTarget: CallSheetTarget?
+    @State private var showAddBillSheet = false
+    @State private var showShareWinSheet = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -13,19 +15,31 @@ struct BillsView: View {
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .foregroundStyle(PennyPalette.ink)
                     Spacer()
-                    Button {
+                    HStack(spacing: 8) {
                         if store.vaultConnected {
-                            Task { await store.refreshVaultIfConnected() }
-                        } else {
-                            store.showToast("Auto-synced · Electric, gas & cards")
+                            Button {
+                                Task { await store.refreshVaultIfConnected() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(PennyPalette.ink)
+                                    .frame(width: 34, height: 34)
+                                    .background(Circle().fill(.white))
+                                    .overlay(Circle().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+                            }
                         }
-                    } label: {
-                        Image(systemName: store.vaultConnected ? "arrow.clockwise" : "plus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(PennyPalette.ink)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(.white))
-                            .overlay(Circle().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+
+                        Button {
+                            showAddBillSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(PennyPalette.ink)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(.white))
+                                .overlay(Circle().strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+                        }
+                        .accessibilityIdentifier("bills-add-button")
                     }
                 }
 
@@ -98,9 +112,12 @@ struct BillsView: View {
                     }
                 }
 
-                // Compact Savings Callout Banner
+                // Compact Savings Callout Banner (switches to Spruce viral Share Win once both are handled)
+                let allHandled = store.xfinityNegotiated && store.huluCanceled
                 Button {
-                    if store.xfinityNegotiated {
+                    if allHandled {
+                        showShareWinSheet = true
+                    } else if store.xfinityNegotiated {
                         showHuluSheet = true
                     } else {
                         callTarget = CallSheetTarget(merchant: "Xfinity Fiber", logoAsset: "xfinity", mode: .negotiate)
@@ -109,28 +126,28 @@ struct BillsView: View {
                     HStack(spacing: 11) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white)
-                            Image(systemName: "phone.arrow.up.right")
+                            Image(systemName: allHandled ? "square.and.arrow.up" : "phone.arrow.up.right")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(PennyPalette.amberAccent)
+                                .foregroundStyle(allHandled ? PennyPalette.spruce : PennyPalette.amberAccent)
                         }
                         .frame(width: 34, height: 34)
 
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(store.potentialMonthlySavings > 22 ? "Save ~$\(store.potentialMonthlySavings)/mo" : "Xfinity & Hulu handled ✓")
+                            Text(allHandled ? "Saved $\(store.annualizedSavingsWin)/yr · Share Win" : (store.potentialMonthlySavings > 22 ? "Save ~$\(store.potentialMonthlySavings)/mo" : "Xfinity & Hulu handled ✓"))
                                 .font(.system(size: 14.5, weight: .bold))
-                                .foregroundStyle(PennyPalette.amberInk)
-                            Text(store.xfinityNegotiated ? "Tap to cancel Hulu" : "Xfinity (-$30) · Hulu · ClassPass")
+                                .foregroundStyle(allHandled ? PennyPalette.spruceDeep : PennyPalette.amberInk)
+                            Text(allHandled ? "Xfinity & Hulu handled · Invite partner or friend" : (store.xfinityNegotiated ? "Tap to cancel Hulu (-$228/yr)" : "Xfinity (-$30) · Hulu · Watchlist"))
                                 .font(.system(size: 12))
-                                .foregroundStyle(PennyPalette.amberAccent)
+                                .foregroundStyle(allHandled ? PennyPalette.spruce : PennyPalette.amberAccent)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(PennyPalette.amberAccent)
+                            .foregroundStyle(allHandled ? PennyPalette.spruce : PennyPalette.amberAccent)
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PennyPalette.amberBg))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PennyPalette.amberBorder, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(allHandled ? PennyPalette.spruceTint : PennyPalette.amberBg))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(allHandled ? PennyPalette.spruceBorder : PennyPalette.amberBorder, lineWidth: 1))
                 }
 
                 // Schedule List
@@ -159,6 +176,16 @@ struct BillsView: View {
             .padding(.horizontal, 18)
             .padding(.top, 8)
             .padding(.bottom, 118)
+        }
+        .sheet(isPresented: $showAddBillSheet) {
+            AddBillSheetView()
+                .presentationDetents([.medium, .large])
+                .presentationCornerRadius(30)
+        }
+        .sheet(isPresented: $showShareWinSheet) {
+            PartnerShareView()
+                .presentationDetents([.large])
+                .presentationCornerRadius(32)
         }
     }
 
@@ -231,6 +258,77 @@ struct BillsView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(bill.isFlagged ? PennyPalette.amberBg : .clear)
             )
+        }
+    }
+}
+
+private struct AddBillSheetView: View {
+    @Environment(HouseholdStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var amountText = ""
+    @State private var dueLabel = "Jan 5"
+    @State private var category = "water"
+    @State private var enableAlert = true
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                TextField("Bill or utility name (e.g. City Water)", text: $name)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                    .accessibilityIdentifier("add-bill-name")
+
+                HStack(spacing: 10) {
+                    TextField("Amount ($)", text: $amountText)
+                        .keyboardType(.decimalPad)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                        .accessibilityIdentifier("add-bill-amount")
+
+                    TextField("Due date", text: $dueLabel)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                }
+
+                Picker("Type", selection: $category) {
+                    Text("Electric").tag("electricity")
+                    Text("Gas").tag("gas")
+                    Text("Water").tag("water")
+                    Text("Other").tag("other")
+                }
+                .pickerStyle(.segmented)
+
+                Toggle("Alert me 3 days before due date", isOn: $enableAlert)
+                    .tint(PennyPalette.spruce)
+                    .padding(.top, 4)
+
+                Spacer()
+
+                Button("Save Bill & Alert") {
+                    let amt = Double(amountText.filter { $0.isNumber || $0 == "." }) ?? 64.0
+                    store.addCustomBill(
+                        name: name.isEmpty ? "City Water" : name,
+                        amount: amt,
+                        dueLabel: dueLabel,
+                        utilityCategory: category == "other" ? nil : category,
+                        enableAlert: enableAlert
+                    )
+                    dismiss()
+                }
+                .buttonStyle(PennyPrimaryButtonStyle())
+                .accessibilityIdentifier("add-bill-save")
+            }
+            .padding(20)
+            .navigationTitle("Add Bill")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(PennyPalette.inkSecondary)
+                }
+            }
         }
     }
 }

@@ -145,6 +145,31 @@ final class PennyCoreTests: XCTestCase {
         XCTAssertTrue(store.bills.contains(where: { $0.utilityCategory == "gas" }))
         XCTAssertGreaterThan(store.billsPaidTotal, 0)
         XCTAssertGreaterThan(store.billsRemainingTotal, 0)
+        XCTAssertGreaterThanOrEqual(store.activeAlerts.count, 4)
+    }
+
+    func testCustomBudgetOnboardingAlertsAndViralReferralLoop() {
+        let store = HouseholdStore()
+        store.applyCustomBudgetSetup(
+            householdName: "Rivera Family",
+            monthlyGoal: 9000,
+            cushionGoal: 45000,
+            partnerName: "Jordan",
+            mondayPulseEnabled: true,
+            alertsEnabled: true
+        )
+        XCTAssertTrue(store.hasCompletedOnboarding)
+        XCTAssertEqual(store.familyDisplayName, "Rivera Family")
+        XCTAssertEqual(store.partnerFirstName, "Jordan")
+        XCTAssertEqual(store.monthlySpendingGoal, 9000)
+
+        let beforeBills = store.bills.count
+        store.addCustomBill(name: "City Water", amount: 64, dueLabel: "Jan 5", utilityCategory: "water", enableAlert: true)
+        XCTAssertEqual(store.bills.count, beforeBills + 1)
+        XCTAssertEqual(store.bills.first?.merchant, "City Water")
+
+        XCTAssertTrue(store.viralFriendReferralText.contains("askpenny.bot"))
+        XCTAssertFalse(store.viralFriendReferralText.contains("38,450"))
     }
 }
 

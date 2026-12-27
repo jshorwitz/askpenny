@@ -1,7 +1,7 @@
 {
   "name": "askpenny",
   "version": "0.1.0",
-  "description": "Penny for iPhone & Local Mac CLI: Private on-device Family CFO powered by 1-click Financial MCPs (Quicken Simplifi, Monarch, YNAB, Copilot), Hex Local Voice, and Apple Silicon.",
+  "description": "Penny for iPhone & Local Mac CLI: Private on-device Family CFO powered by 1-click Financial MCPs (Quicken Simplifi, Monarch, YNAB), on-device voice, and Apple Silicon.",
   "license": "MIT",
   "type": "module",
   "bin": {

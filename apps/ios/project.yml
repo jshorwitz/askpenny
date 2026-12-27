@@ -1,0 +1,80 @@
+name: Penny
+options:
+  bundleIdPrefix: bot.askpenny
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+  groupSortPosition: top
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    SWIFT_EMIT_LOC_STRINGS: YES
+  configs:
+    Release:
+      STRIP_INSTALLED_PRODUCT: YES
+      DEPLOYMENT_POSTPROCESSING: YES
+      DEAD_CODE_STRIPPING: YES
+
+targets:
+  Penny:
+    type: application
+    platform: iOS
+    sources:
+      - path: Penny
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: bot.askpenny.penny
+        PRODUCT_NAME: Penny
+        INFOPLIST_KEY_CFBundleDisplayName: Penny
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Penny reads your subscribed PlayMetrics, GameChanger, TeamSnap, and school calendars directly on your iPhone — zero email access required."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Talk to Penny privately using on-device speech recognition."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Penny transcribes your voice locally on your iPhone so audio stays private."
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+    info:
+      path: Penny/Info.plist
+      properties:
+        CFBundleDisplayName: Penny
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UIUserInterfaceStyle: Light
+        UILaunchScreen:
+          UIColorName: LaunchMint
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSCalendarsFullAccessUsageDescription: "Penny reads your subscribed PlayMetrics, GameChanger, TeamSnap, and school calendars directly on your iPhone — zero email access required."
+        NSMicrophoneUsageDescription: "Talk to Penny privately using on-device speech recognition."
+        NSSpeechRecognitionUsageDescription: "Penny transcribes your voice locally on your iPhone so audio stays private."
+        CFBundleURLTypes:
+          - CFBundleURLName: bot.askpenny.penny.oauth
+            CFBundleURLSchemes:
+              - penny
+
+  PennyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PennyTests
+    dependencies:
+      - target: Penny
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: bot.askpenny.penny.tests
+        GENERATE_INFOPLIST_FILE: YES

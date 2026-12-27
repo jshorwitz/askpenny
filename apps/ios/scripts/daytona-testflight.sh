@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build, test, screenshot, archive, and optionally upload Penny iOS to TestFlight.
+#
+# Always invoke through the lease-aware Daytona Mac wrapper:
+#   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh verify
+#   ASC_KEY_ID=<keyid> ASC_ISSUER_ID=<uuid> agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh upload
+
+MODE="${1:-verify}"
+SBX="${PENNY_MAC_SANDBOX:?Must run via: agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- $0 [verify|upload]}"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ASC_KEY_ID="${ASC_KEY_ID:-}"
+ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
+ASC_KEY_FILE="${ASC_KEY_FILE:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8}"
+
+OUT_SHOTS="${PENNY_SIM_SHOTS_DIR:-$ROOT_DIR/.sim-shots}"
+mkdir -p "$OUT_SHOTS"
+
+if [[ "$MODE" == "upload" ]]; then
+  if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" ]]; then
+    echo "ERROR: Set ASC_KEY_ID and ASC_ISSUER_ID before uploading." >&2
+    exit 2
+  fi
+  if [[ ! -f "$ASC_KEY_FILE" ]]; then
+    echo "ERROR: Missing App Store Connect private key at $ASC_KEY_FILE" >&2
+    exit 2
+  fi
+fi
+
+echo "[penny-mac] Exclusively leased Daytona M4 Mac: $SBX"
+
+TMP_TAR="$(mktemp /tmp/penny-ios-XXXXXX.tgz)"
+TMP_SHOTS_TAR="$(mktemp /tmp/penny-shots-XXXXXX.tgz)"
+trap 'rm -f "$TMP_TAR" "$TMP_SHOTS_TAR"' EXIT
+
+tar -czf "$TMP_TAR" -C "$ROOT_DIR" .
+daytona sandbox cp "$TMP_TAR" "$SBX:/tmp/penny-ios.tgz" -y
+
+if [[ "$MODE" == "upload" ]]; then
+  daytona sandbox cp "$ASC_KEY_FILE" "$SBX:/tmp/AuthKey_${ASC_KEY_ID}.p8" -y
+fi
+
+daytona sandbox exec "$SBX" -- env \
+  PENNY_MODE="$MODE" \
+  PENNY_ASC_KEY_ID="$ASC_KEY_ID" \
+  PENNY_ASC_ISSUER_ID="$ASC_ISSUER_ID" \
+  bash -lc '
+  set -euo pipefail
+  export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+  if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+  fi
+  echo "[penny-mac] Host: $(hostname) · $(xcodebuild -version | tr "\n" " ")"
+
+  WORK="$HOME/penny-ios-build"
+  rm -rf "$WORK" && mkdir -p "$WORK"
+  tar -xzf /tmp/penny-ios.tgz -C "$WORK"
+  cd "$WORK"
+
+  if ! command -v xcodegen >/dev/null 2>&1; then
+    echo "[penny-mac] Installing xcodegen via Homebrew..."
+    brew install xcodegen
+  fi
+
+  xcodegen generate
+
+  SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+cands = []
+for rt, devs in d.get(\"devices\", {}).items():
+    if \"iOS\" not in rt: continue
+    for dev in devs:
+        if dev.get(\"isAvailable\") and \"iPhone\" in dev.get(\"name\", \"\"):
+            cands.append((rt, dev[\"name\"], dev[\"udid\"]))
+cands.sort(key=lambda x: x[0])
+pref = [c for c in cands if \"iPhone 16 Pro\" in c[1] or \"iPhone 17 Pro\" in c[1] or \"iPhone 16\" in c[1] or \"iPhone 17\" in c[1]]
+pick = pref[-1] if pref else cands[-1]
+print(pick[2])
+")"
+  echo "[penny-mac] Using Simulator: $SIM_UDID"
+
+  # 1. Build & Run Unit Tests (ad-hoc simulator signing so iOS 26.5 test host launches cleanly)
+  set +e
+  xcodebuild test \
+    -project Penny.xcodeproj \
+    -scheme Penny \
+    -destination "id=$SIM_UDID" \
+    -derivedDataPath "$WORK/DerivedData" \
+    CODE_SIGN_IDENTITY="-" \
+    CODE_SIGNING_REQUIRED=NO \
+    DEVELOPMENT_TEAM="" \
+    > /tmp/penny-test.log 2>&1
+  TEST_RC=$?
+  set -e
+  grep -E "error:|TEST SUCCEEDED|TEST FAILED|Executed [0-9]+ test|Test Case .* (passed|failed)" /tmp/penny-test.log | sort -u | head -n 50 || true
+  if [[ "$TEST_RC" -ne 0 ]]; then
+    echo "[penny-mac] TEST FAILED (exit $TEST_RC). Tail of log:"
+    tail -n 60 /tmp/penny-test.log
+    exit "$TEST_RC"
+  fi
+
+  APP_PATH="$(find "$WORK/DerivedData/Build/Products/Debug-iphonesimulator" -maxdepth 2 -name "Penny.app" | head -n 1)"
+  test -n "$APP_PATH" || { echo "FAIL: Penny.app not found"; exit 1; }
+  echo "[penny-mac] Built Penny.app: $APP_PATH"
+
+  # 2. Clean-reboot Simulator (clears any stale SpringBoard alerts) & Capture Live SwiftUI Screenshots
+  xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+  xcrun simctl boot "$SIM_UDID"
+  xcrun simctl bootstatus "$SIM_UDID" -b
+  xcrun simctl status_bar "$SIM_UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 2>/dev/null || true
+  xcrun simctl install "$SIM_UDID" "$APP_PATH"
+
+  mkdir -p /tmp/penny-shots
+  rm -f /tmp/penny-shots/*.png
+
+  capture() {
+    local name="$1"; shift
+    xcrun simctl terminate "$SIM_UDID" bot.askpenny.penny 2>/dev/null || true
+    xcrun simctl launch "$SIM_UDID" bot.askpenny.penny "$@" >/dev/null
+    sleep 2.5
+    xcrun simctl io "$SIM_UDID" screenshot "/tmp/penny-shots/${name}.png"
+    echo "[penny-mac] Captured ${name}.png"
+  }
+
+  capture "0_welcome"
+  capture "1_home" --tab home
+  capture "2_budget" --tab budget
+  capture "3_bills" --tab bills
+  capture "4_hulu_sheet" --sheet-hulu
+  capture "5_ask_penny" --tab penny
+  capture "6_family" --tab family
+
+  xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+  tar -czf /tmp/penny-shots.tgz -C /tmp/penny-shots .
+
+  # 3. Release Archive Verification (or signed TestFlight upload)
+  if [[ "$PENNY_MODE" == "upload" ]]; then
+    mkdir -p "$HOME/.appstoreconnect/private_keys"
+    mv "/tmp/AuthKey_${PENNY_ASC_KEY_ID}.p8" "$HOME/.appstoreconnect/private_keys/AuthKey_${PENNY_ASC_KEY_ID}.p8"
+    chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${PENNY_ASC_KEY_ID}.p8"
+
+    xcodebuild archive \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -configuration Release \
+      -destination "generic/platform=iOS" \
+      -archivePath "$WORK/Penny.xcarchive" \
+      -allowProvisioningUpdates \
+      -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${PENNY_ASC_KEY_ID}.p8" \
+      -authenticationKeyID "$PENNY_ASC_KEY_ID" \
+      -authenticationKeyIssuerID "$PENNY_ASC_ISSUER_ID"
+
+    xcodebuild -exportArchive \
+      -archivePath "$WORK/Penny.xcarchive" \
+      -exportPath "$WORK/export" \
+      -exportOptionsPlist "$WORK/ExportOptions-TestFlight.plist" \
+      -allowProvisioningUpdates \
+      -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${PENNY_ASC_KEY_ID}.p8" \
+      -authenticationKeyID "$PENNY_ASC_KEY_ID" \
+      -authenticationKeyIssuerID "$PENNY_ASC_ISSUER_ID"
+
+    echo "[penny-mac] TESTFLIGHT UPLOAD COMPLETE"
+  else
+    set +e
+    xcodebuild archive \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -configuration Release \
+      -destination "generic/platform=iOS" \
+      -archivePath "$WORK/Penny.xcarchive" \
+      CODE_SIGNING_ALLOWED=NO \
+      > /tmp/penny-archive.log 2>&1
+    ARCH_RC=$?
+    set -e
+    grep -E "error:|ARCHIVE SUCCEEDED|ARCHIVE FAILED" /tmp/penny-archive.log | sort -u | head -n 30 || true
+    if [[ "$ARCH_RC" -ne 0 ]]; then
+      tail -n 50 /tmp/penny-archive.log
+      exit "$ARCH_RC"
+    fi
+    echo "[penny-mac] Release Archive Verified: $WORK/Penny.xcarchive"
+  fi
+'
+
+daytona sandbox cp "$SBX:/tmp/penny-shots.tgz" "$TMP_SHOTS_TAR" -y
+tar -xzf "$TMP_SHOTS_TAR" -C "$OUT_SHOTS"
+ls -lh "$OUT_SHOTS"

@@ -49,12 +49,22 @@ jobs:
                   if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
                       cands.append((rt, dev["name"], dev["udid"]))
           cands.sort(key=lambda x: x[0])
-          print(cands[-1][2])
+          pref = [c for c in cands if "iPhone 17" in c[1] or "iPhone 16" in c[1] or "iPhone 15" in c[1]] or cands
+          print(pref[-1][2])
           ')"
           echo "Using Simulator UDID: $SIM_ID"
           xcodebuild test \
             -project Penny.xcodeproj \
             -scheme Penny \
+            -only-testing:PennyTests \
+            -destination "id=$SIM_ID" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM=""
+          xcodebuild build-for-testing \
+            -project Penny.xcodeproj \
+            -scheme Penny \
+            -only-testing:PennyUITests \
             -destination "id=$SIM_ID" \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
@@ -71,7 +81,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/Penny.xcarchive" \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Sign & upload Release Archive to Apple TestFlight (Team SLJ5Z7A54W)
+      - name: Sign & upload Release Archive to Apple TestFlight
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true }}
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

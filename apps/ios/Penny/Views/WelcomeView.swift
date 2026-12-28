@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WelcomeView: View {
     @Environment(HouseholdStore.self) private var store
@@ -80,7 +81,7 @@ struct WelcomeView: View {
                     }
 
                     HStack(spacing: 12) {
-                        Button("Build a Budget") {
+                        Button("Let Penny Build It") {
                             showBuildBudget = true
                         }
                         .font(.system(size: 14, weight: .semibold))
@@ -102,7 +103,7 @@ struct WelcomeView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 10.5))
-                        Text("Official OAuth · On-device voice · Zero email required")
+                        Text("Bank-grade encryption · On-device voice · Zero email required")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(PennyPalette.inkMuted)
@@ -132,38 +133,42 @@ private struct OtherFinanceAppsSheet: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var vaultURL = HouseholdVaultClient.savedConfig()?.baseURL.absoluteString ?? "http://127.0.0.1:8484"
-    @State private var vaultEmail = ""
+    @State private var vaultUsername = FamilyVaultCrypto.loadLocalCredentials()?.username ?? ""
     @State private var vaultPassword = ""
-    @State private var previewToken = ""
+    @State private var showImportVaultPicker = false
+    @State private var showAdvancedServer = false
+    @State private var serverURL = HouseholdVaultClient.savedConfig()?.baseURL.absoluteString ?? ""
+    @State private var serverToken = ""
+    @State private var copiedKey = false
 
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Sign in directly with your finance app's official MCP connector, or connect your self-hosted Household Vault for live electric & gas bills.")
+                    Text("Link a budgeting app you already use, or set up a Private Family Vault right on your iPhone. Penny AI never sees your bank passwords.")
                         .font(.system(size: 13.5))
                         .foregroundStyle(PennyPalette.inkSecondary)
 
+                    // Supported Budgeting Apps (plain English, zero OAuth/MCP jargon)
                     VStack(spacing: 0) {
-                        providerRow(.quickenSimplifi, subtitle: "Read-only · \(store.quickenProbeStatus)")
+                        providerRow(.quickenSimplifi, subtitle: "Auto-sync checking, credit cards & bills")
                         Divider().padding(.leading, 56)
-                        providerRow(.monarchMoney, subtitle: "Read + Write · Official OAuth")
+                        providerRow(.monarchMoney, subtitle: "Popular Mint alternative · sync accounts & budgets")
                     }
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PennyPalette.surface))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
 
-                    // Private Household Vault Bridge (live electricity, gas, water, runway & Penny bot)
-                    VStack(alignment: .leading, spacing: 10) {
+                    // Consumer Private Family Vault (Username + Password + Downloadable Recovery Keys)
+                    VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 8) {
                             PennyEmblemBadge(size: 26, cornerRadius: 7)
-                            Text("Private Household Vault")
-                                .font(.system(size: 15, weight: .bold))
+                            Text("Private Family Vault")
+                                .font(.system(size: 15.5, weight: .bold))
                                 .foregroundStyle(PennyPalette.ink)
                             Spacer()
-                            if store.vaultConnected {
-                                Text("Connected")
-                                    .font(.system(size: 11.5, weight: .bold))
+                            if store.localVaultRecoveryKey != nil || store.vaultConnected {
+                                Text("Encrypted")
+                                    .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(PennyPalette.spruce)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -171,31 +176,22 @@ private struct OtherFinanceAppsSheet: View {
                             }
                         }
 
-                        Text("Pull live PGE/electricity, gas, water bills, and your family runway from your encrypted vault.")
+                        Text("Lock your budget, electricity & gas bills, and family settings with your own username, password, and downloadable recovery key.")
                             .font(.system(size: 12.5))
                             .foregroundStyle(PennyPalette.inkSecondary)
 
-                        TextField("Vault URL (https://… or http://127.0.0.1:8484)", text: $vaultURL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .padding(11)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
-
-                        TextField("Vault email", text: $vaultEmail)
+                        TextField("Username or email", text: $vaultUsername)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.emailAddress)
                             .padding(11)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                            .accessibilityIdentifier("vault-username-field")
 
-                        SecureField("Vault password", text: $vaultPassword)
+                        SecureField("Vault password (6+ characters)", text: $vaultPassword)
                             .padding(11)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
-
-                        SecureField("Preview token (optional, for remote vaults)", text: $previewToken)
-                            .padding(11)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                            .accessibilityIdentifier("vault-password-field")
 
                         if let err = store.vaultErrorMessage {
                             Text(err)
@@ -204,39 +200,169 @@ private struct OtherFinanceAppsSheet: View {
                         }
 
                         Button {
-                            Task {
-                                let ok = await store.connectPrivateVault(
-                                    baseURL: vaultURL,
-                                    email: vaultEmail,
-                                    password: vaultPassword,
-                                    previewToken: previewToken
-                                )
-                                if ok { dismiss() }
+                            let ok = store.createOrUnlockLocalVault(username: vaultUsername, password: vaultPassword)
+                            if ok {
+                                copiedKey = false
                             }
                         } label: {
-                            if store.isSyncingVault {
-                                ProgressView().tint(.white)
-                            } else {
-                                Text("Sign In & Sync Vault")
-                            }
+                            Label(
+                                store.localVaultRecoveryKey == nil ? "Create Vault & Generate Key" : "Unlock & Refresh Keys",
+                                systemImage: "lock.shield.fill"
+                            )
                         }
                         .buttonStyle(PennyPrimaryButtonStyle())
-                        .disabled(vaultURL.isEmpty || vaultEmail.isEmpty || vaultPassword.isEmpty || store.isSyncingVault)
+                        .disabled(vaultUsername.trimmingCharacters(in: .whitespaces).isEmpty || vaultPassword.isEmpty)
+                        .accessibilityIdentifier("vault-create-button")
+
+                        // Recovery Key & Downloadable Backup Keys
+                        if let recoveryKey = store.localVaultRecoveryKey {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("YOUR RECOVERY KEY")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .tracking(0.6)
+                                        .foregroundStyle(PennyPalette.spruceDeep)
+                                    Spacer()
+                                    Button(copiedKey ? "Copied ✓" : "Copy") {
+                                        UIPasteboard.general.string = recoveryKey
+                                        copiedKey = true
+                                        store.showToast("Recovery key copied")
+                                    }
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(PennyPalette.spruce)
+                                }
+
+                                Text(recoveryKey)
+                                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(PennyPalette.ink)
+                                    .textSelection(.enabled)
+                                    .accessibilityIdentifier("vault-recovery-key")
+
+                                HStack(spacing: 8) {
+                                    if let kitURL = store.localRecoveryKitURL {
+                                        ShareLink(item: kitURL) {
+                                            Label("Download Key", systemImage: "key.fill")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(.white)
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 38)
+                                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(PennyPalette.spruce))
+                                        }
+                                        .accessibilityIdentifier("vault-download-key")
+                                    }
+
+                                    if let vaultURL = store.localVaultFileURL {
+                                        ShareLink(item: vaultURL) {
+                                            Label("Backup Vault", systemImage: "arrow.down.doc.fill")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(PennyPalette.spruce)
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 38)
+                                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.white))
+                                                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(PennyPalette.spruceBorder, lineWidth: 1))
+                                        }
+                                        .accessibilityIdentifier("vault-download-backup")
+                                    }
+                                }
+
+                                Button("Continue into Penny AI") {
+                                    store.hasCompletedOnboarding = true
+                                    dismiss()
+                                }
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(PennyPalette.spruce)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 2)
+                            }
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PennyPalette.spruceTint))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PennyPalette.spruceBorder, lineWidth: 1))
+                        }
+
+                        Button {
+                            showImportVaultPicker = true
+                        } label: {
+                            Label("Restore from Saved .pennyvault File", systemImage: "folder")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(PennyPalette.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 2)
+                        }
                     }
                     .padding(15)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PennyPalette.surface))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+
+                    // Collapsed Advanced option — hides server URLs & tokens completely from non-technical parents
+                    DisclosureGroup("Self-hosted server (advanced)", isExpanded: $showAdvancedServer) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Optional: connect to a self-hosted Penny AI home server using the username & password above.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(PennyPalette.inkSecondary)
+
+                            TextField("Server address (https://…)", text: $serverURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(PennyPalette.surfaceSubtle))
+
+                            SecureField("Access token (optional)", text: $serverToken)
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(PennyPalette.surfaceSubtle))
+
+                            Button {
+                                Task {
+                                    let ok = await store.connectPrivateVault(
+                                        baseURL: serverURL,
+                                        email: vaultUsername,
+                                        password: vaultPassword,
+                                        previewToken: serverToken
+                                    )
+                                    if ok { dismiss() }
+                                }
+                            } label: {
+                                if store.isSyncingVault {
+                                    ProgressView().tint(PennyPalette.spruce)
+                                } else {
+                                    Text("Connect Self-Hosted Server")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(PennyPalette.spruce)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 40)
+                                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.spruceTint))
+                                }
+                            }
+                            .disabled(serverURL.isEmpty || vaultUsername.isEmpty || vaultPassword.isEmpty || store.isSyncingVault)
+                        }
+                        .padding(.top, 8)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PennyPalette.inkSecondary)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PennyPalette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
                 }
                 .padding(20)
             }
             .background(PennyPalette.canvasBase.ignoresSafeArea())
-            .navigationTitle("Connect Accounts")
+            .navigationTitle("Connect & Vault")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
                         .foregroundStyle(PennyPalette.spruce)
+                }
+            }
+            .fileImporter(
+                isPresented: $showImportVaultPicker,
+                allowedContentTypes: [.data, .json],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let first = urls.first {
+                    let ok = store.restoreLocalVault(from: first, username: vaultUsername, password: vaultPassword)
+                    if ok { dismiss() }
                 }
             }
         }

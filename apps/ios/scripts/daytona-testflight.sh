@@ -7,9 +7,10 @@ set -euo pipefail
 #   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh verify
 #   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh e2e
 #   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh upload
+#   agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- apps/ios/scripts/daytona-testflight.sh test-and-upload
 
 MODE="${1:-verify}"
-SBX="${PENNY_MAC_SANDBOX:?Must run via: agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- $0 [verify|e2e|upload]}"
+SBX="${PENNY_MAC_SANDBOX:?Must run via: agy-daytona-mac --wrap-env PENNY_MAC_SANDBOX -- $0 [verify|e2e|upload|test-and-upload]}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
@@ -19,7 +20,7 @@ OUT_SHOTS="${PENNY_SIM_SHOTS_DIR:-$ROOT_DIR/.sim-shots}"
 OUT_VIDEO="${PENNY_E2E_VIDEO_PATH:-$OUT_SHOTS/penny_e2e_walkthrough.mp4}"
 mkdir -p "$OUT_SHOTS" "$(dirname "$OUT_VIDEO")"
 
-if [[ "$MODE" == "upload" ]]; then
+if [[ "$MODE" == "upload" || "$MODE" == "test-and-upload" ]]; then
   if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" ]]; then
     echo "ERROR: Set ASC_KEY_ID and ASC_ISSUER_ID before uploading." >&2
     exit 2
@@ -39,12 +40,12 @@ trap 'rm -f "$TMP_TAR" "$TMP_SHOTS_TAR"' EXIT
 tar -czf "$TMP_TAR" -C "$ROOT_DIR" .
 daytona sandbox cp "$TMP_TAR" "$SBX:/tmp/penny-ios.tgz" -y
 
-if [[ "$MODE" == "upload" ]]; then
+if [[ "$MODE" == "upload" || "$MODE" == "test-and-upload" ]]; then
   daytona sandbox cp "$ASC_KEY_FILE" "$SBX:/tmp/AuthKey_${ASC_KEY_ID}.p8" -y
 fi
 
 set +e
-daytona sandbox exec "$SBX" -- env \
+daytona sandbox exec --timeout 15m "$SBX" -- env \
   PENNY_MODE="$MODE" \
   PENNY_ASC_KEY_ID="$ASC_KEY_ID" \
   PENNY_ASC_ISSUER_ID="$ASC_ISSUER_ID" \
@@ -67,6 +68,56 @@ daytona sandbox exec "$SBX" -- env \
   fi
 
   xcodegen generate
+
+  if [[ "$PENNY_MODE" == "test-and-upload" ]]; then
+    SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+cands = []
+for rt, devs in d.get(\"devices\", {}).items():
+    if \"iOS\" not in rt: continue
+    for dev in devs:
+        if dev.get(\"isAvailable\") and \"iPhone\" in dev.get(\"name\", \"\"):
+            cands.append((dev.get(\"state\") == \"Booted\", rt, dev[\"name\"], dev[\"udid\"]))
+cands.sort(key=lambda x: (x[0], x[1]))
+pref = [c for c in cands if c[0]] or [c for c in cands if \"iPhone 17\" in c[2] or \"iPhone 16\" in c[2]] or cands
+print(pref[-1][3])
+")"
+    echo "[penny-mac] Running 8 unit tests + UI test compile check on Simulator $SIM_UDID..."
+    set +e
+    xcodebuild test \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -only-testing:PennyTests \
+      -destination "id=$SIM_UDID" \
+      -derivedDataPath "$WORK/DerivedData" \
+      CODE_SIGN_IDENTITY="-" \
+      CODE_SIGNING_REQUIRED=NO \
+      DEVELOPMENT_TEAM="" \
+      > /tmp/penny-test.log 2>&1
+    TEST_RC=$?
+    set -e
+    grep -E "error:|TEST SUCCEEDED|TEST FAILED|Executed [0-9]+ test|Test Case .* (passed|failed)" /tmp/penny-test.log | sort -u | head -n 50 || true
+    if [[ "$TEST_RC" -ne 0 ]]; then
+      echo "[penny-mac] UNIT TEST FAILED (exit $TEST_RC). Tail:"
+      tail -n 60 /tmp/penny-test.log
+      exit "$TEST_RC"
+    fi
+
+    echo "[penny-mac] Verifying PennyUITests compiles cleanly..."
+    xcodebuild build-for-testing \
+      -project Penny.xcodeproj \
+      -scheme Penny \
+      -only-testing:PennyUITests \
+      -destination "id=$SIM_UDID" \
+      -derivedDataPath "$WORK/DerivedData" \
+      CODE_SIGN_IDENTITY="-" \
+      CODE_SIGNING_REQUIRED=NO \
+      DEVELOPMENT_TEAM="" \
+      > /tmp/penny-ui-compile.log 2>&1 || { tail -n 60 /tmp/penny-ui-compile.log; exit 1; }
+    echo "[penny-mac] PennyUITests compiled cleanly! Proceeding to signed TestFlight upload..."
+    PENNY_MODE="upload"
+  fi
 
   # Fast-path: signed Release Archive + TestFlight upload (skip simulator screenshots)
   if [[ "$PENNY_MODE" == "upload" ]]; then
@@ -164,7 +215,12 @@ print(pick[2])
 ")"
   echo "[penny-mac] Using Simulator: $SIM_UDID"
   xcrun simctl shutdown all 2>/dev/null || true
-  xcrun simctl boot "$SIM_UDID"
+  xcrun simctl boot "$SIM_UDID" || {
+    echo "[penny-mac] First simctl boot timed out; restarting CoreSimulatorService and retrying..."
+    killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+    sleep 3
+    xcrun simctl boot "$SIM_UDID"
+  }
   xcrun simctl bootstatus "$SIM_UDID" -b
   xcrun simctl status_bar "$SIM_UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 2>/dev/null || true
 
@@ -335,7 +391,7 @@ if [[ "$MODE" == "e2e" ]]; then
   daytona sandbox cp "$SBX:/tmp/penny-e2e.mp4" "$OUT_VIDEO" -y 2>/dev/null || true
   ls -lh "$OUT_VIDEO" 2>/dev/null || true
   exit "$REMOTE_RC"
-elif [[ "$MODE" == "upload" ]]; then
+elif [[ "$MODE" == "upload" || "$MODE" == "test-and-upload" ]]; then
   exit "$REMOTE_RC"
 else
   if [[ "$REMOTE_RC" -ne 0 ]]; then exit "$REMOTE_RC"; fi

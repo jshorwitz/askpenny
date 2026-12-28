@@ -171,6 +171,46 @@ final class PennyCoreTests: XCTestCase {
         XCTAssertTrue(store.viralFriendReferralText.contains("askpenny.bot"))
         XCTAssertFalse(store.viralFriendReferralText.contains("38,450"))
     }
+
+    func testFamilyVaultEncryptDecryptAndRecoveryKeyGeneration() throws {
+        let key = FamilyVaultCrypto.generateRecoveryKey()
+        XCTAssertTrue(key.hasPrefix("PNY-"))
+        XCTAssertEqual(key.count, 23) // PNY-XXXX-XXXX-XXXX-XXXX
+
+        let snap = FamilyVaultSnapshot(
+            familyDisplayName: "Rivera Family",
+            partnerFirstName: "Jordan",
+            monthlySpendingGoal: 8500,
+            cushionTarget: 40000,
+            baseCheckingCushion: 38450,
+            billsCount: 8,
+            exportedAt: "2026-12-28T07:00:00Z"
+        )
+        let encrypted = try FamilyVaultCrypto.encrypt(snapshot: snap, username: "alex@example.com", password: "StrongFamilyPass!26")
+        XCTAssertFalse(String(data: encrypted, encoding: .utf8)!.contains("Rivera Family"))
+
+        let decrypted = try FamilyVaultCrypto.decrypt(data: encrypted, username: "alex@example.com", password: "StrongFamilyPass!26")
+        XCTAssertEqual(decrypted.familyDisplayName, "Rivera Family")
+        XCTAssertEqual(decrypted.cushionTarget, 40000)
+
+        XCTAssertThrowsError(try FamilyVaultCrypto.decrypt(data: encrypted, username: "alex@example.com", password: "WrongPassword"))
+    }
+
+    func testAIBudgetChatReplacesManualSliders() {
+        let store = HouseholdStore()
+        let beforeCap = store.totalBudgetCap
+        let trimReply = store.applyAIBudgetChatAdjustment("Trim $500/mo to save faster")
+        XCTAssertTrue(trimReply.contains("trimmed"))
+        XCTAssertLessThan(store.totalBudgetCap, beforeCap)
+
+        let floorReply = store.applyAIBudgetChatAdjustment("Protect a $45k cash floor")
+        XCTAssertTrue(floorReply.contains("45,000"))
+        XCTAssertEqual(store.cushionTarget, 45000)
+
+        let grocReply = store.applyAIBudgetChatAdjustment("Groceries should be $1,800")
+        XCTAssertTrue(grocReply.contains("1,800"))
+        XCTAssertEqual(store.categories.first(where: { $0.id == "groceries" })?.cap, 1800)
+    }
 }
 
 private extension RecurringBill {

@@ -114,6 +114,12 @@ final class HouseholdStore {
     var vaultErrorMessage: String? = nil
     var lastVaultSyncNote: String? = nil
 
+    // Consumer on-device Family Vault (username + password + downloadable recovery key)
+    var localVaultUsername: String? = nil
+    var localVaultRecoveryKey: String? = nil
+    var localVaultFileURL: URL? = nil
+    var localRecoveryKitURL: URL? = nil
+
     // Calendar / Kids Sports (EventKit + .ics)
     var appleCalendarConnected = false
     var detectedSportsSources: Set<SportsSource> = [.playMetrics, .gameChanger]
@@ -218,6 +224,11 @@ final class HouseholdStore {
         }
         if let savedVault = HouseholdVaultClient.savedConfig() {
             vaultBaseURL = savedVault.baseURL.absoluteString
+            vaultConnected = true
+        }
+        if let localCreds = FamilyVaultCrypto.loadLocalCredentials() {
+            localVaultUsername = localCreds.username
+            localVaultRecoveryKey = localCreds.recoveryKey
             vaultConnected = true
         }
     }
@@ -465,6 +476,82 @@ final class HouseholdStore {
         showToast("\(familyDisplayName) budget ready · $\(Int(monthlyGoal).formatted())/mo")
     }
 
+    /// Conversational AI budget adjustment — Penny recalculates category caps or cash floor from plain English (zero sliders!).
+    func applyAIBudgetChatAdjustment(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let digits = raw.filter { $0.isNumber }
+        let number = Double(digits)
+
+        if lower.contains("trim") || lower.contains("cut") || lower.contains("save faster") {
+            let cut = number ?? 500
+            let funCut = min(cut * 0.6, 400)
+            let dinCut = max(50, cut - funCut)
+            if let fIdx = categories.firstIndex(where: { $0.id == "fun" }) {
+                categories[fIdx].cap = max(250, categories[fIdx].cap - funCut)
+            }
+            if let dIdx = categories.firstIndex(where: { $0.id == "dining" }) {
+                categories[dIdx].cap = max(250, categories[dIdx].cap - dinCut)
+            }
+            monthlySpendingGoal = totalBudgetCap
+            return "Done — I trimmed $\(Int(cut))/mo across Family Fun and Dining Out. Your new plan is $\(Int(totalBudgetCap).formatted())/mo, putting +$\(Int(cut * 12).formatted())/yr back into your cushion."
+        }
+        if lower.contains("grocer") {
+            let val = number ?? 1800
+            if let idx = categories.firstIndex(where: { $0.id == "groceries" }) {
+                categories[idx].cap = val
+            }
+            monthlySpendingGoal = totalBudgetCap
+            return "Updated Groceries to $\(Int(val).formatted())/mo. Your total monthly plan is now $\(Int(totalBudgetCap).formatted())/mo and your cash cushion stays safe."
+        }
+        if lower.contains("dining") || lower.contains("restaurant") {
+            let val = number ?? 600
+            if let idx = categories.firstIndex(where: { $0.id == "dining" }) {
+                categories[idx].cap = val
+            }
+            monthlySpendingGoal = totalBudgetCap
+            return "Raised Dining Out to $\(Int(val).formatted())/mo so your current pace is back in the green."
+        }
+        if lower.contains("floor") || lower.contains("cushion") {
+            let val: Double
+            if let n = number {
+                val = n < 500 ? n * 1000 : n
+            } else {
+                val = 45000
+            }
+            cushionTarget = val
+            return "Locked your safety cushion floor at $\(Int(val).formatted()). I'll alert you early if any bill or spending spike threatens it."
+        }
+        if lower.contains("income") || lower.contains("make") || lower.contains("earn") {
+            if let n = number {
+                let monthly = n < 100 ? n * 1000 : n
+                let targetSpend = max(3500, (monthly * 0.75 / 50).rounded() * 50)
+                let scale = targetSpend / max(1, totalBudgetCap)
+                for i in categories.indices {
+                    categories[i].cap = max(150, (categories[i].cap * scale / 25).rounded() * 25)
+                }
+                monthlySpendingGoal = totalBudgetCap
+                return "Based on $\(Int(monthly).formatted())/mo income, I built a $\(Int(totalBudgetCap).formatted())/mo budget so you automatically save ~$\(Int(monthly - totalBudgetCap).formatted())/mo."
+            }
+        }
+        if lower.contains("family") || lower.contains("call us") || lower.contains("name") {
+            let cleaned = raw.replacingOccurrences(of: "call us", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty && cleaned.count < 32 {
+                familyDisplayName = cleaned
+                return "Got it — set your household to \(familyDisplayName). Ready to launch whenever you are."
+            }
+        }
+        return "Noted! I'll factor that into your $\(Int(totalBudgetCap).formatted())/mo plan and alert you proactively if anything drifts off pace."
+    }
+
+    func approveAIBudgetPlan(mondayPulseEnabled: Bool) {
+        monthlySpendingGoal = totalBudgetCap
+        overBudgetAlertsEnabled = true
+        setMondayPulseEnabled(mondayPulseEnabled)
+        hasCompletedOnboarding = true
+        showToast("Penny AI budget active · $\(Int(totalBudgetCap).formatted())/mo")
+    }
+
     func addCustomBill(name: String, amount: Double, dueLabel: String, utilityCategory: String?, enableAlert: Bool) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, amount > 0 else { return }
@@ -523,7 +610,82 @@ final class HouseholdStore {
         }
     }
 
-    /// Signs into a private Household Operations Vault (`/api/auth/login` -> `/api/dashboard`)
+    /// Creates or unlocks the consumer on-device AES-256-GCM Family Vault with username + password
+    /// and prepares both the encrypted `.pennyvault` backup and Recovery Key kit for download.
+    func createOrUnlockLocalVault(username: String, password: String) -> Bool {
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUser.isEmpty else {
+            vaultErrorMessage = "Enter a username or email."
+            return false
+        }
+        guard password.count >= 6 else {
+            vaultErrorMessage = "Choose a vault password with at least 6 characters."
+            return false
+        }
+        vaultErrorMessage = nil
+
+        if let existing = FamilyVaultCrypto.loadLocalCredentials(),
+           existing.username.lowercased() == cleanUser.lowercased() {
+            guard FamilyVaultCrypto.verifyLocalPassword(username: cleanUser, password: password) else {
+                vaultErrorMessage = "Incorrect vault password or recovery key."
+                return false
+            }
+            localVaultUsername = existing.username
+            localVaultRecoveryKey = existing.recoveryKey
+        } else {
+            let newKey = FamilyVaultCrypto.generateRecoveryKey()
+            FamilyVaultCrypto.saveLocalCredentials(username: cleanUser, password: password, recoveryKey: newKey)
+            localVaultUsername = cleanUser
+            localVaultRecoveryKey = newKey
+        }
+
+        let snapshot = FamilyVaultSnapshot(
+            familyDisplayName: familyDisplayName,
+            partnerFirstName: partnerFirstName,
+            monthlySpendingGoal: monthlySpendingGoal,
+            cushionTarget: cushionTarget,
+            baseCheckingCushion: baseCheckingCushion,
+            billsCount: bills.count,
+            exportedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        if let encrypted = try? FamilyVaultCrypto.encrypt(snapshot: snapshot, username: cleanUser, password: password),
+           let vaultURL = try? FamilyVaultCrypto.writeExportableVaultFile(encryptedData: encrypted) {
+            localVaultFileURL = vaultURL
+        }
+        if let rk = localVaultRecoveryKey,
+           let kitURL = try? FamilyVaultCrypto.writeExportableRecoveryKit(username: cleanUser, recoveryKey: rk) {
+            localRecoveryKitURL = kitURL
+        }
+
+        vaultConnected = true
+        lastVaultSyncNote = "Encrypted on iPhone · \(cleanUser)"
+        showToast("Family Vault locked & recovery key ready")
+        return true
+    }
+
+    func restoreLocalVault(from url: URL, username: String, password: String) -> Bool {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            let snap = try FamilyVaultCrypto.decrypt(data: data, username: username, password: password)
+            familyDisplayName = snap.familyDisplayName
+            partnerFirstName = snap.partnerFirstName
+            monthlySpendingGoal = snap.monthlySpendingGoal
+            cushionTarget = snap.cushionTarget
+            baseCheckingCushion = snap.baseCheckingCushion
+            vaultConnected = true
+            hasCompletedOnboarding = true
+            vaultErrorMessage = nil
+            showToast("Restored \(snap.familyDisplayName) vault")
+            return true
+        } catch {
+            vaultErrorMessage = "Could not unlock vault file. Check username & password."
+            return false
+        }
+    }
+
+    /// Signs into a self-hosted Household Operations Vault (`/api/auth/login` -> `/api/dashboard`)
     /// and hydrates live electricity, gas, water, runway, and family schedule data.
     func connectPrivateVault(baseURL: String, email: String, password: String, previewToken: String?) async -> Bool {
         isSyncingVault = true

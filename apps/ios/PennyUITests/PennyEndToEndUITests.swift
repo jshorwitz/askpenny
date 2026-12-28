@@ -21,31 +21,35 @@ final class PennyEndToEndUITests: XCTestCase {
         sleep(1)
 
         app.buttons["welcome-other-apps"].tap()
-        XCTAssertTrue(app.staticTexts["Private Household Vault"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Private Family Vault"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Monarch Money"].exists)
+        XCTAssertFalse(app.textFields["http://127.0.0.1:8484"].exists)
+        let uField = app.textFields["vault-username-field"]
+        XCTAssertTrue(uField.waitForExistence(timeout: 4))
+        uField.tap()
+        uField.typeText("alex@example.com\n")
+        let pField = app.secureTextFields["vault-password-field"]
+        pField.tap()
+        pField.typeText("FamilySafe2026!\n")
+        app.buttons["vault-create-button"].tap()
+        XCTAssertTrue(app.staticTexts["YOUR RECOVERY KEY"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["vault-download-key"].exists)
+        XCTAssertTrue(app.buttons["vault-download-backup"].exists)
         sleep(1)
         app.buttons["Done"].tap()
 
         app.buttons["welcome-build-budget"].tap()
-        XCTAssertTrue(app.staticTexts["Build Your Budget"].waitForExistence(timeout: 5))
-        let nameField = app.textFields["wizard-household-name"]
-        XCTAssertTrue(nameField.waitForExistence(timeout: 4))
-        nameField.tap()
-        nameField.typeText("Rivera Family\n")
+        XCTAssertTrue(app.staticTexts["Penny AI · Recommended Budget"].waitForExistence(timeout: 5))
+        let trimChip = app.buttons["Trim $500/mo to save faster"]
+        XCTAssertTrue(trimChip.waitForExistence(timeout: 4))
+        trimChip.tap()
         sleep(1)
-
-        app.buttons["wizard-continue"].tap()
-        XCTAssertTrue(app.staticTexts["Monthly Limits"].waitForExistence(timeout: 4))
-        if app.buttons["wizard-plus-groceries"].exists {
-            app.buttons["wizard-plus-groceries"].tap()
-        }
+        let aiInput = app.textFields["ai-budget-chat-input"]
+        XCTAssertTrue(aiInput.waitForExistence(timeout: 4))
+        aiInput.tap()
+        aiInput.typeText("Groceries should be $1,800\n")
         sleep(1)
-
-        app.buttons["wizard-continue"].tap()
-        XCTAssertTrue(app.staticTexts["Alerts & Co-Pilot"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Monday 8 AM Money Pulse"].exists)
-        sleep(1)
-        app.buttons["wizard-finish"].tap()
+        app.buttons["ai-budget-approve"].tap()
 
         // Accept the real native iOS Notification Permission alert for Monday 8 AM Money Pulse
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -54,7 +58,7 @@ final class PennyEndToEndUITests: XCTestCase {
         }
 
         // --- 2. DAY-TO-DAY CHECK-IN: Home Dashboard + Quick Look + Budget + Bills & Utilities ---
-        XCTAssertTrue(app.staticTexts["Rivera Family"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Family Household"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["$6,420"].exists)
         XCTAssertTrue(app.staticTexts["PGE Electric"].exists)
         sleep(1)
@@ -176,19 +180,12 @@ final class PennyEndToEndUITests: XCTestCase {
             app.staticTexts["Costco Wholesale"].tap()
         }
 
-        // Household pill returns to WelcomeView -> check BuildBudgetSheetView Back button + minus stepper
+        // Household pill returns to WelcomeView -> check Penny AI conversational budget sheet (zero sliders)
         app.staticTexts["Family Household"].tap()
         XCTAssertTrue(app.staticTexts["Your family CFO."].waitForExistence(timeout: 5))
         app.buttons["welcome-build-budget"].tap()
-        XCTAssertTrue(app.buttons["wizard-continue"].waitForExistence(timeout: 5))
-        app.buttons["wizard-continue"].tap()
-        XCTAssertTrue(app.staticTexts["Monthly Limits"].waitForExistence(timeout: 4))
-        if app.buttons["wizard-minus-groceries"].exists {
-            app.buttons["wizard-minus-groceries"].tap()
-        }
-        app.buttons["Back"].tap()
-        XCTAssertTrue(app.staticTexts["Build Your Budget"].waitForExistence(timeout: 4))
-        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Penny AI · Recommended Budget"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
         app.buttons["Demo"].tap()
 
         // 2. HomeView Bento deep links: Cushion card -> AskPenny, Utility card -> Bills (Utilities)

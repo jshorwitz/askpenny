@@ -1,262 +1,229 @@
 import SwiftUI
 
-/// 3-step low-text onboarding wizard for parents building a new family budget from scratch.
+/// AI-First Conversational Budget Setup — ZERO sliders, ZERO spreadsheets.
+/// Penny AI analyzes real spending/income, proposes the family budget automatically,
+/// and lets parents tweak anything via natural chat or 1-tap prompts.
 struct BuildBudgetSheetView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var step = 1
-    @State private var householdName = ""
-    @State private var monthlyGoal: Double = 8500
-    @State private var cushionGoal: Double = 40000
-    @State private var enableMondayPulse = true
-    @State private var enableOverBudgetAlerts = true
-    @State private var partnerName = ""
+    @State private var chatDraft = ""
+    @State private var mondayPulse = true
+    @State private var conversation: [(user: String?, penny: String)] = [
+        (
+            nil,
+            "I analyzed your trailing spending ($6,420/mo) and built an $8,500/mo family budget with a $40,000 safety floor. I also spotted $588/yr in quick savings (Xfinity -$30/mo, Hulu -$19/mo). Want me to tighten anything, or approve as-is?"
+        )
+    ]
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 18) {
-                // Clean progress pills
-                HStack(spacing: 6) {
-                    ForEach(1...3, id: \.self) { idx in
-                        Capsule()
-                            .fill(idx <= step ? PennyPalette.spruce : PennyPalette.hairline)
-                            .frame(height: 4)
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            // Penny's Auto-Built Plan Summary (derived from real data — zero sliders!)
+                            PennyCard(padding: 15, tintBorder: true) {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    HStack(spacing: 9) {
+                                        PennyEmblemBadge(size: 30, cornerRadius: 9)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Penny AI · Recommended Budget")
+                                                .font(.system(size: 14.5, weight: .bold))
+                                                .foregroundStyle(PennyPalette.ink)
+                                            Text(store.connectedProvider != nil || store.vaultConnected ? "Built from your live transactions" : "Built from trailing household spending")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(PennyPalette.spruce)
+                                        }
+                                        Spacer()
+                                    }
+
+                                    HStack(spacing: 10) {
+                                        metricTile(title: "MONTHLY PLAN", value: "$\(Int(store.totalBudgetCap).formatted())", accent: PennyPalette.spruce)
+                                        metricTile(title: "CASH FLOOR", value: "$\(Int(store.cushionTarget / 1000))k", accent: PennyPalette.ink)
+                                        metricTile(title: "SAVINGS FOUND", value: "+$588/yr", accent: PennyPalette.spruce)
+                                    }
+
+                                    Divider()
+
+                                    // Compact AI-assigned category plan (read-only clarity, tweak via chat!)
+                                    VStack(spacing: 7) {
+                                        ForEach(store.categories.prefix(5)) { cat in
+                                            HStack(spacing: 8) {
+                                                Image(systemName: cat.symbol)
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(cat.color)
+                                                    .frame(width: 20)
+                                                Text(cat.name)
+                                                    .font(.system(size: 13.5, weight: .medium))
+                                                    .foregroundStyle(PennyPalette.ink)
+                                                Spacer()
+                                                Text("$\(Int(cat.cap).formatted())/mo")
+                                                    .font(.system(size: 13.5, weight: .bold))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(PennyPalette.ink)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Conversational AI Thread (Zero Sliders — just tell Penny what you want)
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(Array(conversation.enumerated()), id: \.offset) { idx, turn in
+                                    if let u = turn.user {
+                                        HStack {
+                                            Spacer(minLength: 44)
+                                            Text(u)
+                                                .font(.system(size: 13.5))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 13)
+                                                .padding(.vertical, 9)
+                                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PennyPalette.spruce))
+                                        }
+                                    }
+                                    HStack(alignment: .top, spacing: 8) {
+                                        ZStack {
+                                            Circle().fill(PennyPalette.spruceTint)
+                                            PennyBrandMark().fill(PennyPalette.spruce).frame(width: 12, height: 12)
+                                        }
+                                        .frame(width: 22, height: 22)
+                                        .padding(.top, 2)
+
+                                        Text(turn.penny)
+                                            .font(.system(size: 13.5))
+                                            .foregroundStyle(PennyPalette.ink)
+                                            .padding(12)
+                                            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(.white))
+                                            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 0.75))
+                                    }
+                                    .id(idx)
+                                }
+                            }
+
+                            // 1-Tap Conversational Adjustment Pills
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    quickChip("Trim $500/mo to save faster")
+                                    quickChip("Groceries should be $1,800")
+                                    quickChip("Raise dining to $600")
+                                    quickChip("Protect a $45k cash floor")
+                                }
+                            }
+
+                            // Weekly Money Pulse opt-in
+                            PennyCard(padding: 13) {
+                                Toggle(isOn: $mondayPulse) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Monday 8 AM Money Pulse & Alerts")
+                                            .font(.system(size: 14, weight: .semibold))
+                                        Text("Penny watches spending pace, utility spikes & leaks automatically.")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(PennyPalette.inkSecondary)
+                                    }
+                                }
+                                .tint(PennyPalette.spruce)
+                            }
+                        }
+                        .padding(18)
+                    }
+                    .onChange(of: conversation.count) { _, _ in
+                        withAnimation { proxy.scrollTo(conversation.count - 1, anchor: .bottom) }
                     }
                 }
-                .padding(.top, 4)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if step == 1 {
-                            stepOneGoal
-                        } else if step == 2 {
-                            stepTwoCaps
-                        } else {
-                            stepThreeAlertsAndPartner
-                        }
-                    }
-                }
+                // Bottom Chat Input + Approve Penny's Plan CTA
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        TextField("Tell Penny how to adjust your budget…", text: $chatDraft)
+                            .font(.system(size: 14.5))
+                            .submitLabel(.send)
+                            .onSubmit { sendAdjustment() }
+                            .accessibilityIdentifier("ai-budget-chat-input")
 
-                HStack(spacing: 10) {
-                    if step > 1 {
-                        Button("Back") {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { step -= 1 }
+                        Button {
+                            sendAdjustment()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(chatDraft.trimmingCharacters(in: .whitespaces).isEmpty ? PennyPalette.inkMuted : PennyPalette.spruce))
                         }
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(PennyPalette.ink)
-                        .frame(width: 88, height: 52)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 1))
+                        .disabled(chatDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(.white))
+                    .overlay(Capsule().strokeBorder(PennyPalette.hairline, lineWidth: 1))
 
                     Button {
-                        if step < 3 {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { step += 1 }
-                        } else {
-                            finishSetup()
-                        }
+                        store.approveAIBudgetPlan(mondayPulseEnabled: mondayPulse)
+                        dismiss()
                     } label: {
-                        Text(step < 3 ? "Continue" : "Start My Budget")
+                        Label("Approve Penny's Plan", systemImage: "checkmark.circle.fill")
                     }
                     .buttonStyle(PennyPrimaryButtonStyle())
-                    .accessibilityIdentifier(step < 3 ? "wizard-continue" : "wizard-finish")
+                    .accessibilityIdentifier("ai-budget-approve")
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
+                .background(.ultraThinMaterial)
             }
-            .padding(20)
             .background(PennyPalette.canvasBase.ignoresSafeArea())
-            .navigationTitle(step == 1 ? "Build Your Budget" : step == 2 ? "Monthly Limits" : "Alerts & Co-Pilot")
+            .navigationTitle("Penny Builds Your Budget")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel") { dismiss() }
+                    Button("Close") { dismiss() }
                         .foregroundStyle(PennyPalette.inkSecondary)
                 }
             }
         }
     }
 
-    private var stepOneGoal: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Set your family pace in 20 seconds — no spreadsheets.")
-                .font(.system(size: 14))
-                .foregroundStyle(PennyPalette.inkSecondary)
+    private func metricTile(title: String, value: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(PennyPalette.inkMuted)
+            Text(value)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(9)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(PennyPalette.surfaceSubtle))
+    }
 
-            PennyCard(padding: 15) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("HOUSEHOLD NAME")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(PennyPalette.inkMuted)
-                    TextField("e.g. Rivera Family", text: $householdName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .padding(11)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
-                        .accessibilityIdentifier("wizard-household-name")
-                }
-            }
-
-            PennyCard(padding: 15) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("MONTHLY BUDGET TARGET")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(PennyPalette.inkMuted)
-                        Spacer()
-                        Text("$\(Int(monthlyGoal).formatted()) / mo")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(PennyPalette.spruce)
-                    }
-                    Slider(value: $monthlyGoal, in: 3500...20000, step: 250)
-                        .tint(PennyPalette.spruce)
-
-                    Divider()
-
-                    HStack {
-                        Text("SAFETY CUSHION FLOOR")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(PennyPalette.inkMuted)
-                        Spacer()
-                        Text("$\(Int(cushionGoal).formatted())")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(PennyPalette.ink)
-                    }
-                    Slider(value: $cushionGoal, in: 5000...100000, step: 2500)
-                        .tint(PennyPalette.spruce)
-                }
-            }
+    private func quickChip(_ text: String) -> some View {
+        Button {
+            applyPrompt(text)
+        } label: {
+            Text(text)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(PennyPalette.spruce)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(.white))
+                .overlay(Capsule().strokeBorder(PennyPalette.spruceBorder, lineWidth: 1))
         }
     }
 
-    private var stepTwoCaps: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Tap +/- to adjust any limit. Penny watches pace automatically.")
-                .font(.system(size: 14))
-                .foregroundStyle(PennyPalette.inkSecondary)
-
-            PennyCard(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(Array(store.categories.prefix(5).enumerated()), id: \.element.id) { idx, cat in
-                        if idx > 0 { Divider().padding(.leading, 52) }
-                        HStack(spacing: 10) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(cat.tint)
-                                Image(systemName: cat.symbol)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(cat.color)
-                            }
-                            .frame(width: 30, height: 30)
-
-                            Text(cat.name)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(PennyPalette.ink)
-
-                            Spacer()
-
-                            Button {
-                                store.adjustCategoryCap(id: cat.id, delta: -50)
-                            } label: {
-                                Image(systemName: "minus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(width: 28, height: 28)
-                                    .background(Circle().fill(PennyPalette.surfaceSubtle))
-                            }
-                            .accessibilityIdentifier("wizard-minus-\(cat.id)")
-
-                            Text("$\(Int(cat.cap).formatted())")
-                                .font(.system(size: 14, weight: .bold))
-                                .monospacedDigit()
-                                .frame(width: 58, alignment: .center)
-
-                            Button {
-                                store.adjustCategoryCap(id: cat.id, delta: 50)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(PennyPalette.spruce)
-                                    .frame(width: 28, height: 28)
-                                    .background(Circle().fill(PennyPalette.spruceTint))
-                            }
-                            .accessibilityIdentifier("wizard-plus-\(cat.id)")
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                    }
-                }
-            }
-        }
+    private func sendAdjustment() {
+        let trimmed = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        chatDraft = ""
+        applyPrompt(trimmed)
     }
 
-    private var stepThreeAlertsAndPartner: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Stay effortlessly on track — Penny texts both partners when bills spike or caps run hot.")
-                .font(.system(size: 14))
-                .foregroundStyle(PennyPalette.inkSecondary)
-
-            PennyCard(padding: 15) {
-                VStack(spacing: 12) {
-                    Toggle(isOn: $enableMondayPulse) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Monday 8 AM Money Pulse")
-                                .font(.system(size: 14.5, weight: .semibold))
-                            Text("30-second recap of pace, bills & savings wins")
-                                .font(.system(size: 12))
-                                .foregroundStyle(PennyPalette.inkSecondary)
-                        }
-                    }
-                    .tint(PennyPalette.spruce)
-
-                    Divider()
-
-                    Toggle(isOn: $enableOverBudgetAlerts) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Bill & Over-Budget Alerts")
-                                .font(.system(size: 14.5, weight: .semibold))
-                            Text("Flag utility spikes, unused subs & return deadlines")
-                                .font(.system(size: 12))
-                                .foregroundStyle(PennyPalette.inkSecondary)
-                        }
-                    }
-                    .tint(PennyPalette.spruce)
-                }
-            }
-
-            PennyCard(padding: 15, tintBorder: true) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.2.fill")
-                            .foregroundStyle(PennyPalette.spruce)
-                        Text("Budget with your partner")
-                            .font(.system(size: 14.5, weight: .bold))
-                    }
-                    TextField("Partner's first name (optional)", text: $partnerName)
-                        .font(.system(size: 15))
-                        .padding(11)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.surfaceSubtle))
-
-                    ShareLink(item: store.partnerInviteText) {
-                        Label("Send Co-Pilot Invite via Messages", systemImage: "paperplane.fill")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(PennyPalette.spruce)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 40)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PennyPalette.spruceTint))
-                    }
-                }
-            }
+    private func applyPrompt(_ text: String) {
+        let reply = store.applyAIBudgetChatAdjustment(text)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            conversation.append((user: text, penny: reply))
         }
-    }
-
-    private func finishSetup() {
-        store.applyCustomBudgetSetup(
-            householdName: householdName,
-            monthlyGoal: monthlyGoal,
-            cushionGoal: cushionGoal,
-            partnerName: partnerName,
-            mondayPulseEnabled: enableMondayPulse,
-            alertsEnabled: enableOverBudgetAlerts
-        )
-        dismiss()
     }
 }

@@ -181,7 +181,7 @@ struct BudgetView: View {
         }
         .sheet(item: $editingCategory) { cat in
             CategoryLimitSheet(category: cat)
-                .presentationDetents([.height(260)])
+                .presentationDetents([.height(310)])
                 .presentationCornerRadius(30)
         }
     }
@@ -218,43 +218,77 @@ private struct CategoryLimitSheet: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let category: BudgetCategory
+    @State private var chatNote = ""
 
     var body: some View {
         let current = store.categories.first(where: { $0.id == category.id }) ?? category
-        VStack(spacing: 18) {
-            Text(current.name)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .padding(.top, 20)
+        let over = current.spent > current.cap
+        let suggestedCap = over ? ceil((current.spent + 80) / 50) * 50 : max(100, current.cap - 50)
 
-            HStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(current.tint)
+                    Image(systemName: current.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(current.color)
+                }
+                .frame(width: 34, height: 34)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(current.name)
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                    Text("Spent $\(Int(current.spent).formatted()) of $\(Int(current.cap).formatted()) / mo")
+                        .font(.system(size: 13))
+                        .foregroundStyle(over ? PennyPalette.coralRed : PennyPalette.inkSecondary)
+                }
+                Spacer()
+            }
+            .padding(.top, 16)
+
+            // Penny AI's recommendation instead of manual +/- steppers
+            HStack(alignment: .top, spacing: 8) {
+                PennyEmblemBadge(size: 22, cornerRadius: 6)
+                Text(over
+                     ? "Penny AI: You're $\(Int(current.spent - current.cap)) over pace. I can hold $\(Int(current.cap).formatted()) and alert you before dining out, or raise it to $\(Int(suggestedCap).formatted())."
+                     : "Penny AI: You're tracking well under $\(Int(current.cap).formatted())/mo. Want me to tighten this by $50/mo to grow your cushion faster?")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PennyPalette.ink)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PennyPalette.spruceTint))
+
+            HStack(spacing: 9) {
                 Button {
-                    store.adjustCategoryCap(id: current.id, delta: -50)
+                    store.adjustCategoryCap(id: current.id, delta: suggestedCap - current.cap)
+                    dismiss()
                 } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 18, weight: .bold))
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(PennyPalette.surfaceSubtle))
+                    Text(over ? "Raise to $\(Int(suggestedCap).formatted())" : "Trim to $\(Int(suggestedCap).formatted())")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(PennyPalette.spruce))
                 }
 
-                Text("$\(Int(current.cap).formatted()) / mo")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-
-                Button {
-                    store.adjustCategoryCap(id: current.id, delta: 50)
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .bold))
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(PennyPalette.spruceTint))
-                        .foregroundStyle(PennyPalette.spruce)
+                Button("Ask Penny") {
+                    dismiss()
+                    store.activeTab = .penny
                 }
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(PennyPalette.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(PennyPalette.surfaceSubtle))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(PennyPalette.hairline, lineWidth: 1))
             }
 
             Button("Done") { dismiss() }
-                .buttonStyle(PennyPrimaryButtonStyle())
-                .padding(.horizontal, 20)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(PennyPalette.inkSecondary)
+                .frame(maxWidth: .infinity)
         }
+        .padding(.horizontal, 20)
         .foregroundStyle(PennyPalette.ink)
     }
 }

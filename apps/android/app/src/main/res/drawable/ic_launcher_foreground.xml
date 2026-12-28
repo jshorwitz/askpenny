@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Woven coin-orbit ring -->
+    <path
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24"
+        android:strokeWidth="3.6"
+        android:strokeColor="#E8F4EE"
+        android:fillColor="#00000000" />
+    <!-- Sculptural P stem and bowl -->
+    <path
+        android:pathData="M44,72 L44,36 L58,36 C65.2,36 70,40.4 70,46.8 C70,53.2 65.2,57.6 58,57.6 L44,57.6"
+        android:strokeWidth="6.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#FFFFFF"
+        android:fillColor="#00000000" />
+    <!-- Subtle inner coin dot -->
+    <path
+        android:fillColor="#8EE0BE"
+        android:pathData="M65,67 A4,4 0 1,0 73,67 A4,4 0 1,0 65,67 Z" />
+</vector>

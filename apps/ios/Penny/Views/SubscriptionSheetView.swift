@@ -254,7 +254,7 @@ struct PennyCallApprovalSheet: View {
                     .padding(15)
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PennyPalette.surfaceSubtle))
 
-                    Text(store.vaultConnected ? "Connected to Household Vault · Parent approval logged." : "Preview mode in TestFlight v0.1 · Connects to Household Vault.")
+                    Text(store.vaultConnected ? "Connected to Private Family Vault · Parent approval logged." : "Penny AI waits on hold and pauses for your approval before confirming any change.")
                         .font(.system(size: 12))
                         .foregroundStyle(PennyPalette.inkSecondary)
                         .multilineTextAlignment(.center)
